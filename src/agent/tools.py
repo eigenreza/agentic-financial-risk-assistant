@@ -5,10 +5,17 @@ import pandas as pd
 from langchain.tools import tool
 
 from src.risk.returns import simple_returns, log_returns, cumulative_returns
-from src.risk.volatility import daily_volatility, annualised_volatility
-from src.risk.drawdown import drawdown_series, max_drawdown, max_drawdown_date
-from src.risk.var import historical_var, parametric_var, expected_shortfall
-from src.risk.rolling import rolling_volatility, rolling_var
+from src.risk.volatility import (
+    annualised_volatility,
+    daily_volatility,
+    describe_rolling_volatility,
+)
+from src.risk.drawdown import (
+    describe_episode_dates,
+    describe_episode_durations,
+    max_drawdown_episode,
+)
+from src.risk.var import describe_var, expected_shortfall, historical_var, parametric_var
 
 
 # Module-level price series, set by the agent before each run
@@ -19,7 +26,11 @@ _rolling_window: int = 21
 
 
 def set_context(prices: pd.Series, label: str, confidence: float = 0.95, window: int = 21) -> None:
-    """Inject the current price series and metadata before invoking the agent."""
+    """
+    Inject the current price series and metadata before invoking the agent.
+
+    prices should carry a DatetimeIndex so that tools can report dates.
+    """
     global _prices, _dataset_label, _confidence, _rolling_window
     _prices = prices
     _dataset_label = label
@@ -94,22 +105,56 @@ def calculate_volatility(annualise: bool = True) -> str:
 
 
 @tool
-def calculate_drawdown() -> str:
+def calculate_rolling_volatility(window: int = 0) -> str:
     """
-    Calculate the drawdown series and maximum drawdown of the loaded price series.
-    Drawdown measures peak-to-trough decline in value.
+    Calculate rolling annualised volatility, as shown in the dashboard chart.
+    window: length in trading days, for example 21 (0 uses the window set in the dashboard).
+    Returns the latest value, the average, and the lowest and highest values with dates.
     """
     prices = _require_prices()
-    mdd = max_drawdown(prices)
+    days = window if window > 0 else _rolling_window
+    try:
+        summary = describe_rolling_volatility(prices, days)
+    except ValueError as exc:
+        return json.dumps({"tool": "calculate_rolling_volatility", "error": str(exc)})
+
+    result = {
+        "tool": "calculate_rolling_volatility",
+        "dataset": _dataset_label,
+        **summary,
+        "full_period_volatility_pct": f"{annualised_volatility(prices):.2%}",
+        "assumptions": (
+            f"Standard deviation of log returns over the last {days} trading days, "
+            "annualised by multiplying by sqrt(252). Each date is the last day of its window."
+        ),
+        "limitations": (
+            "Backward-looking. A short window reacts quickly but gives a noisy estimate."
+        ),
+    }
+    return json.dumps(result)
+
+
+@tool
+def calculate_drawdown() -> str:
+    """
+    Calculate the maximum drawdown of the loaded price series and when it happened.
+    Returns the size of the decline, the peak, trough, and recovery dates, and how
+    long the decline and the recovery took.
+    """
+    prices = _require_prices()
+    episode = max_drawdown_episode(prices)
 
     result = {
         "tool": "calculate_drawdown",
         "dataset": _dataset_label,
-        "max_drawdown": round(mdd, 6),
-        "max_drawdown_pct": f"{mdd:.2%}",
+        "max_drawdown": round(episode.depth, 6),
+        "max_drawdown_pct": f"{episode.depth:.2%}",
+        **describe_episode_dates(episode),
+        **describe_episode_durations(episode),
         "assumptions": (
             "Drawdown = (current_price - running_peak) / running_peak. "
-            "Maximum drawdown is the worst peak-to-trough decline over the full period."
+            "Maximum drawdown is the worst peak-to-trough decline over the full period. "
+            "Recovery is the first close back at or above the peak."
         ),
         "limitations": "Backward-looking. Past drawdowns are not predictive of future drawdowns.",
     }
@@ -122,7 +167,8 @@ def calculate_var(confidence: float = 0.0, method: str = "historical") -> str:
     Calculate Value-at-Risk (VaR) for the loaded price series.
     confidence: confidence level between 0.90 and 0.99 (0.0 uses the session default).
     method: 'historical' (default) or 'parametric'.
-    VaR is the maximum daily loss not exceeded with the given confidence probability.
+    VaR is a loss threshold. Historical VaR is based on past days; parametric VaR is a
+    model estimate that assumes normally distributed returns.
     """
     prices = _require_prices()
     conf = confidence if confidence > 0 else _confidence
@@ -130,9 +176,14 @@ def calculate_var(confidence: float = 0.0, method: str = "historical") -> str:
     if method == "parametric":
         var_value = parametric_var(prices, conf)
         method_note = "Gaussian parametric (assumes normally distributed returns)"
+        method_limit = "Parametric VaR ignores fat tails, so it can understate extreme losses. "
     else:
         var_value = historical_var(prices, conf)
         method_note = "Historical simulation (empirical return distribution)"
+        method_limit = (
+            "Historical VaR assumes future returns follow the same distribution "
+            "as the sample period. "
+        )
 
     result = {
         "tool": "calculate_var",
@@ -141,14 +192,11 @@ def calculate_var(confidence: float = 0.0, method: str = "historical") -> str:
         "method": method,
         "var": round(var_value, 6),
         "var_pct": f"{var_value:.2%}",
-        "interpretation": (
-            f"With {int(conf*100)}% confidence, the daily loss will not exceed "
-            f"{var_value:.2%} on any given trading day (based on historical data)."
-        ),
+        "interpretation": describe_var(f"{var_value:.2%}", conf, method),
         "method_note": method_note,
         "limitations": (
             "VaR does not describe losses beyond the threshold. "
-            "Historical VaR assumes future returns follow the same distribution as the sample period. "
+            f"{method_limit}"
             "This is a one-day, single-asset estimate."
         ),
     }
@@ -175,9 +223,9 @@ def calculate_expected_shortfall(confidence: float = 0.0) -> str:
         "expected_shortfall_pct": f"{es:.2%}",
         "var_pct": f"{var:.2%}",
         "interpretation": (
-            f"On the {int((1-conf)*100)}% of worst trading days, "
+            f"On the {1 - conf:.0%} of worst trading days, "
             f"the average loss is {es:.2%}. "
-            f"This exceeds the {int(conf*100)}% VaR of {var:.2%}."
+            f"This exceeds the {conf:.0%} VaR of {var:.2%}."
         ),
         "limitations": (
             "Historical ES assumes the sample period is representative of future tail behaviour. "
@@ -196,6 +244,7 @@ def generate_risk_summary() -> str:
     prices = _require_prices()
     r = simple_returns(prices)
     conf = _confidence
+    episode = max_drawdown_episode(prices)
 
     result = {
         "tool": "generate_risk_summary",
@@ -205,14 +254,23 @@ def generate_risk_summary() -> str:
         "mean_daily_return_pct": f"{r.mean():.4%}",
         "daily_volatility": round(daily_volatility(prices), 6),
         "annualised_volatility_pct": f"{annualised_volatility(prices):.2%}",
-        "max_drawdown_pct": f"{max_drawdown(prices):.2%}",
+        "max_drawdown_pct": f"{episode.depth:.2%}",
+        **{
+            f"max_drawdown_{key}": value
+            for key, value in {
+                **describe_episode_dates(episode),
+                **describe_episode_durations(episode),
+            }.items()
+        },
         "historical_var_pct": f"{historical_var(prices, conf):.2%}",
         "parametric_var_pct": f"{parametric_var(prices, conf):.2%}",
         "expected_shortfall_pct": f"{expected_shortfall(prices, conf):.2%}",
         "confidence_level": conf,
         "assumptions": (
             "All metrics computed from daily closing prices. "
-            f"VaR and ES at {int(conf*100)}% confidence. "
+            f"VaR and ES at {conf:.0%} confidence. "
+            "Historical VaR is based on past days. Parametric VaR is a model estimate "
+            "that assumes normally distributed returns. "
             "Volatility annualised using sqrt(252) trading days."
         ),
         "limitations": (
@@ -229,6 +287,7 @@ def get_all_tools() -> list:
     return [
         calculate_returns,
         calculate_volatility,
+        calculate_rolling_volatility,
         calculate_drawdown,
         calculate_var,
         calculate_expected_shortfall,

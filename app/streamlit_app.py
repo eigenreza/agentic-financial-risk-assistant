@@ -1,6 +1,7 @@
 """Agentic Financial Risk Assistant: Streamlit application entry point."""
 
 import sys
+import threading
 from pathlib import Path
 
 # Ensure the project root is on sys.path regardless of how streamlit is invoked.
@@ -21,8 +22,7 @@ from app.components.charts import (
 from src.data.loaders import load_csv
 from src.data.validators import validate
 from src.data.sample_data import load_sample, get_label
-from src.agent.langchain_agent import run_agent, api_key_available
-from src.agent.tools import set_context
+from src.agent.langchain_agent import api_key_available, run_agent, warm_up
 from src.agent.prompts import FALLBACK_MESSAGE
 
 st.set_page_config(
@@ -41,10 +41,26 @@ st.markdown(
         font-size: 1.15rem !important;
         line-height: 1.6 !important;
     }
+    /* Let the select box grow with the larger text instead of clipping it. */
+    .stSelectbox [data-baseweb="select"] > div {
+        height: auto !important;
+    }
+    .stSelectbox [data-baseweb="select"] > div * {
+        overflow: visible;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+
+@st.cache_resource(show_spinner=False)
+def start_agent_warm_up() -> threading.Thread:
+    """Load the agent in the background, once per server process."""
+    thread = threading.Thread(target=warm_up, name="agent-warm-up", daemon=True)
+    thread.start()
+    return thread
+
 
 # ── Header ────────────────────────────────────────────────────────────────────
 st.title("📊 Agentic Financial Risk Assistant")
@@ -60,20 +76,21 @@ st.markdown(
 with st.expander("What is this and how do I use it?", expanded=True):
     st.markdown(
         """
-This is a small risk analysis assistant built around five sample datasets: Equinor stock,
-Brent crude oil, the USD/NOK exchange rate, the S&P 500, and the VIX, all covering 2018
-to 2024. The data here is synthetic, generated from a geometric Brownian motion model with
-a fixed random seed, so the numbers won't match the real market history for these assets,
-but the statistical behaviour (drift, volatility clustering, the shape of the return
-distribution) is realistic enough to demonstrate the analysis properly. If you want to plug
-in real prices instead, the data module supports pulling them from Yahoo Finance.
+This is a small risk analysis assistant: a language model picks the right analysis, and
+tested Python tools do the maths. It comes with five synthetic datasets, dated 2018 to 2024:
+an energy stock, a crude oil price, an FX rate, an equity index, and a volatility index.
+
+The prices are simulated and do not describe any real company or market. They come from a
+GARCH(1,1) model with Student-t shocks and fixed random seeds. That gives them calm and
+turbulent periods (volatility clustering) and more extreme days than a normal distribution
+would produce, so you can see historical and parametric Value at Risk disagree. To analyse
+real prices, upload a CSV with a date column and a price column.
 
 Pick a dataset from the sidebar and the dashboard fills in straight away with the price
 chart, daily returns, rolling volatility, drawdown, and Value at Risk. From there you can
-ask the agent questions in plain English. It never invents a number: every calculation
-goes through a tested Python function (the same ones backing the charts), and every
-explanation of methodology is pulled from the project's own documentation rather than the
-model's memory.
+ask the agent questions in plain English. The model is not allowed to calculate: numbers come
+from tested Python functions (the same ones backing the charts), and explanations of
+methodology draw on the project's own documentation rather than only on the model's memory.
 
 A few things worth trying:
 
@@ -81,18 +98,18 @@ A few things worth trying:
 - *What was the maximum drawdown and when did it happen?*
 - *What is the 95% Value at Risk?*
 - *Can you walk me through the math behind annualised volatility, with the formula?*
-- *Should I buy this stock?* (the agent will politely refuse, this falls under investment
-  advice and gets blocked before the model is even called)
+- *Should I buy this stock?* (the assistant will politely refuse: investment advice is out
+  of scope and gets blocked before the model is even called)
 
-That fourth question is a good one to try if you're curious about the mechanics. Ask the
+The fourth question is a good one to try if you're curious about the mechanics. Ask the
 agent to show its work and it will lay out the actual formula, something like
 
 $$\\sigma_{\\text{annual}} = \\sigma_{\\text{daily}} \\times \\sqrt{252}$$
 
 where $\\sigma_{\\text{daily}}$ is the standard deviation of daily log returns and 252 is
 the standard count of trading days in a year. Every answer also comes labelled with which
-tool was called, which documents were retrieved, and an EU AI Act risk tier, so you can see
-exactly where the answer came from.
+tool was called, which documents were retrieved, and which policy tier the question fell
+into, so you can see exactly where the answer came from.
 
 Go ahead and give it a try.
         """
@@ -128,7 +145,10 @@ else:
         try:
             df = load_sample(sample_name)
             dataset_label = get_label(sample_name)
-            source_note = "Synthetic sample data (GBM, seed 42): see data/README.md"
+            source_note = (
+                "Synthetic sample data (GARCH(1,1) with Student-t shocks, "
+                "fixed seed): see data/README.md"
+            )
         except Exception as e:
             st.error(f"Could not load sample: {e}")
 
@@ -147,9 +167,8 @@ if df is not None:
     window = selections["rolling_window"]
     analyses = selections["analyses"]
 
-    # Push current dataset into the agent tool context on every rerun so the
-    # module-level _prices in tools.py is always fresh when the agent runs.
-    set_context(df[price_col], dataset_label, confidence, window)
+    # Date-indexed prices let the tools report when things happened.
+    prices = df.set_index(date_col)[price_col]
 
     # Risk summary
     render_risk_summary(
@@ -196,8 +215,9 @@ if df is not None:
         st.warning(FALLBACK_MESSAGE)
     else:
         st.caption(
-            "The agent uses controlled Python tools for all numerical answers. "
-            "It will not provide investment advice or make price predictions."
+            "You are asking an AI system: a language model writes the answers and uses "
+            "controlled Python tools for every number. It will not provide investment "
+            "advice or make price predictions."
         )
 
         question = st.text_input(
@@ -209,7 +229,7 @@ if df is not None:
             with st.spinner("Agent running..."):
                 response = run_agent(
                     question=question,
-                    prices=df[price_col],
+                    prices=prices,
                     dataset_label=dataset_label,
                     confidence=confidence,
                     rolling_window=window,
@@ -232,10 +252,10 @@ if df is not None:
             col4, col5, col6 = st.columns(3)
             with col4:
                 st.markdown("**Risk category**")
-                st.info(response.get("risk_category", "—"))
+                st.info(response.get("risk_category", "n/a"))
             with col5:
-                st.markdown("**EU AI Act tier**")
-                st.info(response.get("eu_ai_act_tier", "—"))
+                st.markdown("**Policy tier**")
+                st.info(response.get("policy_tier", "n/a"))
             with col6:
                 st.markdown("**Human review required**")
                 flag = response.get("human_review_required", False)
@@ -266,6 +286,10 @@ if df is not None:
 st.markdown("---")
 st.caption(
     "**Disclaimer:** This tool is for technical risk-analysis demonstration only. "
-    "It does not provide investment advice. Results are based on historical data "
-    "and statistical models which have inherent limitations."
+    "It does not provide investment advice. Results describe the selected price "
+    "series and rely on statistical models with inherent limitations."
 )
+
+# The page is complete at this point, so loading the agent does not delay it.
+if api_key_available():
+    start_agent_warm_up()

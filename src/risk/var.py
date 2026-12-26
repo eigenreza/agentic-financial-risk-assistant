@@ -28,6 +28,25 @@ def parametric_var(prices: pd.Series, confidence: float = 0.95) -> float:
     return float(-(mu - z * sigma))
 
 
+def describe_var(var_pct: str, confidence: float, method: str) -> str:
+    """
+    One sentence that says what a VaR figure means.
+
+    Historical VaR counts past days. Parametric VaR comes from a fitted normal
+    distribution, so it must not be read as a share of past days.
+    """
+    if method == "parametric":
+        return (
+            f"If daily returns followed a normal distribution with the sample mean and "
+            f"standard deviation, the daily loss would stay within {var_pct} with "
+            f"{confidence:.0%} probability. This is a model estimate, not a count of past days."
+        )
+    return (
+        f"On {confidence:.0%} of the trading days in the sample, "
+        f"the daily loss did not exceed {var_pct}."
+    )
+
+
 def expected_shortfall(prices: pd.Series, confidence: float = 0.95) -> float:
     """
     Historical Expected Shortfall (CVaR): mean loss in the tail beyond VaR.

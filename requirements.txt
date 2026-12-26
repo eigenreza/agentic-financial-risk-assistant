@@ -1,3 +1,5 @@
+-c constraints.txt
+
 # Core data science
 pandas==2.2.3
 numpy==1.26.4
@@ -12,10 +14,10 @@ langchain==0.3.25
 langchain-anthropic==0.3.15
 langchain-community==0.3.24
 
-# Anthropic SDK
+# LLM SDK
 anthropic==0.52.0
 
-# MCP (official Anthropic SDK)
+# MCP (official Python SDK)
 mcp==1.9.0
 
 # RAG

@@ -17,7 +17,6 @@ Usage:
 
 import json
 import asyncio
-import pandas as pd
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -25,19 +24,22 @@ from mcp import types
 
 from src.mcp.tools import (
     mcp_calculate_volatility,
+    mcp_calculate_rolling_volatility,
     mcp_calculate_drawdown,
     mcp_calculate_var,
     mcp_calculate_expected_shortfall,
     mcp_generate_risk_summary,
 )
 from src.mcp.resources import read_resource, list_resources
-from src.data.sample_data import load_sample
+from src.data.sample_data import get_label, load_sample
 
 # ---------------------------------------------------------------------------
 # Server instance
 # ---------------------------------------------------------------------------
 
 app = Server("financial-risk-assistant")
+
+_DEFAULT_SAMPLE = "synthetic_energy_stock"
 
 # ---------------------------------------------------------------------------
 # Tool definitions
@@ -64,9 +66,29 @@ async def handle_list_tools() -> list[types.Tool]:
             },
         ),
         types.Tool(
+            name="calculate_rolling_volatility",
+            description=(
+                "Calculate rolling annualised volatility of the loaded price series. "
+                "Returns the latest value, the average, and the lowest and highest "
+                "values with their dates."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "window": {
+                        "type": "integer",
+                        "description": "Window length in trading days (default: 21)",
+                        "default": 21,
+                        "minimum": 2,
+                    }
+                },
+            },
+        ),
+        types.Tool(
             name="calculate_drawdown",
             description=(
-                "Calculate the maximum drawdown and trough date of the loaded price series. "
+                "Calculate the maximum drawdown of the loaded price series, with its "
+                "peak, trough, and recovery dates. "
                 "Drawdown measures peak-to-trough decline: (price - peak) / peak."
             ),
             inputSchema={"type": "object", "properties": {}},
@@ -75,7 +97,8 @@ async def handle_list_tools() -> list[types.Tool]:
             name="calculate_var",
             description=(
                 "Calculate Value-at-Risk (VaR) for the loaded price series. "
-                "Returns the maximum daily loss not exceeded at the given confidence level."
+                "Returns the daily loss threshold at the given confidence level, from past "
+                "returns (historical) or from a fitted normal distribution (parametric)."
             ),
             inputSchema={
                 "type": "object",
@@ -143,11 +166,15 @@ async def handle_call_tool(
     """Route tool calls to the appropriate risk function."""
     # Load sample data as the default price series for the stub server.
     # In production the client would pass a session ID or data reference.
-    prices = load_sample("equinor_stock_sample")["Close"]
+    prices = load_sample(_DEFAULT_SAMPLE).set_index("Date")["Close"]
 
     try:
         if name == "calculate_volatility":
             result = mcp_calculate_volatility(prices, annualise=arguments.get("annualise", True))
+        elif name == "calculate_rolling_volatility":
+            result = mcp_calculate_rolling_volatility(
+                prices, window=arguments.get("window", 21)
+            )
         elif name == "calculate_drawdown":
             result = mcp_calculate_drawdown(prices)
         elif name == "calculate_var":
@@ -164,7 +191,9 @@ async def handle_call_tool(
             result = mcp_generate_risk_summary(
                 prices,
                 confidence=arguments.get("confidence", 0.95),
-                dataset_label=arguments.get("dataset_label", "Equinor ASA (EQNR)"),
+                dataset_label=arguments.get(
+                    "dataset_label", get_label(_DEFAULT_SAMPLE)
+                ),
             )
         else:
             result = {"error": f"Unknown tool: {name}"}

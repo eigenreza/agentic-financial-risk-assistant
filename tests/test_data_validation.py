@@ -76,8 +76,8 @@ def test_load_csv_missing_file():
         load_csv("nonexistent/path.csv")
 
 
-def test_load_sample_equinor():
-    df = load_sample("equinor_stock_sample")
+def test_load_sample_energy_stock():
+    df = load_sample("synthetic_energy_stock")
     assert "Date" in df.columns
     assert "Close" in df.columns
     assert len(df) > 100

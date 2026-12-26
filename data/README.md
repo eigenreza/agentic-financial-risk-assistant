@@ -2,86 +2,69 @@
 
 ## Overview
 
-This directory contains financial time-series data used by the Agentic Financial Risk Assistant.
+This directory contains the time-series data used by the Agentic Financial Risk Assistant.
 
-The current version ships with **synthetic sample data** that reproduces realistic statistical properties (trend, volatility clustering, drawdown events) of the real assets. This ensures the project is fully reproducible without requiring external downloads or API keys.
+There are five bundled datasets: an energy stock, a crude oil price, an FX rate, an equity index, and a volatility index. All are **synthetic**: simulated with a GARCH(1,1) model and Student-t shocks. They do not describe any real company, index, or market, and their names say so. Shipping simulated data keeps the project reproducible without downloads, API keys, or redistribution limits.
 
-Real data can be substituted at any time using the download instructions below. The data loading and validation pipeline is identical for both synthetic and real data.
+Real prices can be used at any time, either by uploading a CSV in the app or by adding a file to `data/raw/`. Loading and validation are the same for both.
+
+---
+
+## How the samples are generated
+
+`src/data/sample_data.py` simulates daily log returns with a GARCH(1,1) model and Student-t shocks:
+
+```
+r_t = drift + sqrt(h_t) * z_t
+h_t = omega + alpha * (r_{t-1} - drift)^2 + beta * h_{t-1}
+```
+
+where `z_t` is a Student-t shock scaled to unit variance and `h_t` is the variance on day `t`.
+
+What this gives the data:
+
+- **Volatility clustering.** A large move raises the variance of the following days, so calm and turbulent periods alternate.
+- **Fat tails.** Extreme days are more frequent than under a normal distribution. As a result, historical and parametric Value-at-Risk differ: on the energy stock sample the normal model overstates the 95% VaR and understates the 99% VaR.
+
+What the data does not have:
+
+- No link to real market history. Dates are calendar labels only, so a fall in a given month does not correspond to a real event.
+- No correlation between the series. Each one is simulated independently.
+- No jumps, dividends, or intraday behaviour.
+
+The volatility index sample also reverts towards its starting level, because such indices do not drift like prices.
+
+All seeds are fixed. Seeds and parameters were chosen so that every path stays plausible and no price series collapses.
 
 ---
 
 ## Datasets
 
-### 1. Equinor ASA (EQNR), Norwegian oil and gas company
+| Dataset | File | Unit | Drift per year | Long-run volatility per year |
+|---|---|---|---|---|
+| Synthetic energy stock | `data/raw/synthetic_energy_stock.csv` | Index points, start 100 | 7% | 28% |
+| Synthetic crude oil price | `data/raw/synthetic_crude_oil.csv` | USD per barrel, start 70 | 4% | 32% |
+| Synthetic FX rate (USD/NOK style) | `data/raw/synthetic_usd_nok.csv` | NOK per 1 USD, start 8 | 1% | 10% |
+| Synthetic equity index | `data/raw/synthetic_equity_index.csv` | Index points, start 1000 | 8% | 16% |
+| Synthetic volatility index | `data/raw/synthetic_volatility_index.csv` | Percentage points, start 18 | none, mean-reverting | 80% |
 
-| Field | Value |
-|---|---|
-| File | `data/raw/equinor_stock_sample.csv` |
-| Ticker | EQNR (NYSE) / EQNR.OL (Oslo Stock Exchange) |
-| Period | 2018-01-01 to 2024-12-31 |
-| Columns | `Date`, `Close` |
-| Frequency | Daily (business days) |
-| Currency | USD (NYSE listing) |
-| Source | Synthetic sample (real: Yahoo Finance) |
-| Status | Bundled with repository |
+Every file has the columns `Date` and `Close` and 1,793 daily observations from 2018-01-02 to 2024-12-31. These are model parameters. The volatility measured on one simulated path differs from its long-run value.
 
-### 2. Brent crude oil
+The calendar contains weekdays only and leaves out the public holidays on which most European exchanges are closed: New Year's Day, Good Friday, Easter Monday, 1 May, 25 December, and 26 December.
 
-| Field | Value |
-|---|---|
-| File | `data/raw/brent_crude_sample.csv` |
-| Ticker | BZ=F (Yahoo Finance) |
-| Period | 2018-01-01 to 2024-12-31 |
-| Columns | `Date`, `Close` |
-| Frequency | Daily (business days) |
-| Currency | USD per barrel |
-| Source | Synthetic sample (real: Yahoo Finance) |
-| Status | Bundled with repository |
+To regenerate the files:
 
-### 3. USD/NOK exchange rate
-
-| Field | Value |
-|---|---|
-| File | `data/raw/usd_nok_sample.csv` |
-| Ticker | USDNOK=X (Yahoo Finance) / USDNOK (Stooq) |
-| Period | 2018-01-01 to 2024-12-31 |
-| Columns | `Date`, `Close` |
-| Frequency | Daily (business days) |
-| Currency | NOK per 1 USD |
-| Source | Synthetic sample (real: Yahoo Finance or Stooq) |
-| Status | Bundled with repository |
-
-### 4. S&P 500 index
-
-| Field | Value |
-|---|---|
-| File | `data/raw/sp500_sample.csv` |
-| Ticker | ^GSPC (Yahoo Finance) |
-| Period | 2018-01-01 to 2024-12-31 |
-| Columns | `Date`, `Close` |
-| Frequency | Daily (business days) |
-| Currency | Index points (USD-denominated) |
-| Source | Synthetic sample (real: Yahoo Finance) |
-| Status | Bundled with repository |
-
-### 5. VIX volatility index
-
-| Field | Value |
-|---|---|
-| File | `data/raw/vix_sample.csv` |
-| Ticker | ^VIX (Yahoo Finance) |
-| Period | 2018-01-01 to 2024-12-31 |
-| Columns | `Date`, `Close` |
-| Frequency | Daily (business days) |
-| Currency | Volatility index (percentage points) |
-| Source | Synthetic sample (real: Yahoo Finance) |
-| Status | Bundled with repository |
+```bash
+python -m src.data.sample_data
+```
 
 ---
 
-## Downloading real data
+## Using real data
 
-To replace synthetic samples with real market data, use `yfinance`:
+Upload any CSV with a date column and a price column in the app sidebar, and enter the column names if they differ from `Date` and `Close`.
+
+To download daily closing prices, one option is `yfinance`:
 
 ```bash
 pip install yfinance
@@ -90,52 +73,36 @@ pip install yfinance
 ```python
 import yfinance as yf
 
-tickers = {
-    "equinor_stock": "EQNR",
-    "brent_crude": "BZ=F",
-    "usd_nok": "USDNOK=X",
-    "sp500": "^GSPC",
-    "vix": "^VIX",
-}
-
-for name, ticker in tickers.items():
-    df = yf.download(ticker, start="2018-01-01", end="2024-12-31")
-    df[["Close"]].to_csv(f"data/raw/{name}_sample.csv")
+df = yf.Ticker("YOUR_TICKER").history(start="2018-01-01", end="2024-12-31")
+df.index = df.index.tz_localize(None)
+df[["Close"]].rename_axis("Date").to_csv("my_prices.csv")
 ```
 
-> Note: `BZ=F` has limited history on Yahoo Finance. Alternative: download Brent from the U.S. Energy Information Administration (EIA) at eia.gov.
+Check the provider's terms before redistributing downloaded data, and do not commit it to this repository.
 
 ---
 
-## Data cleaning steps applied to synthetic samples
+## Properties checked by the tests
 
-1. Business days only (weekends and holidays excluded)
-2. Date column parsed as `datetime` and set as index
-3. No missing values in the `Close` column
-4. All prices are strictly positive
-5. Column renamed to `Close` for consistency across all datasets
+1. Trading days only, no weekends or public holidays
+2. No missing values, and all prices strictly positive
+3. The committed CSV files match the generator output
+4. Fat tails and volatility clustering are present in every series
 
 ---
 
-## Data directory structure
+## Directory structure
 
 ```
 data/
-├── raw/                  # Source files (synthetic or downloaded)
-│   ├── equinor_stock_sample.csv
-│   ├── brent_crude_sample.csv
-│   ├── usd_nok_sample.csv
-│   ├── sp500_sample.csv
-│   └── vix_sample.csv
-├── processed/            # Cleaned outputs (generated at runtime)
+├── raw/                  # Synthetic sample files
+│   ├── synthetic_energy_stock.csv
+│   ├── synthetic_crude_oil.csv
+│   ├── synthetic_usd_nok.csv
+│   ├── synthetic_equity_index.csv
+│   └── synthetic_volatility_index.csv
+├── processed/            # Document index (generated)
 └── README.md             # This file
 ```
 
----
-
-## Important notes
-
-- Do not commit real downloaded data files to the repository if they are large or have restrictive redistribution terms.
-- The synthetic samples are generated with a fixed random seed (42) for full reproducibility.
-- All synthetic samples are designed to pass the data validation pipeline in `src/data/validators.py`.
-- This file is included in the RAG source set so the agent can answer questions about data provenance.
+This file is part of the document set the agent retrieves from, so it can answer questions about where the data comes from.

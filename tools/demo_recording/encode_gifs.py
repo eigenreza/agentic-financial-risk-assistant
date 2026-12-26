@@ -74,7 +74,7 @@ def encode_one(key, webm_path):
             return {key: [base]}
 
     # Still too large — split into part_a / part_b
-    print(f"  Splitting into part_a / part_b...")
+    print("  Splitting into part_a / part_b...")
     base.unlink(missing_ok=True)
 
     mid    = len(frames) // 2

@@ -5,7 +5,7 @@ Produces 6 GIFs (split into _part_a / _part_b if > 10 MB):
   demo_01_dashboard.gif      app loading, risk summary, all 5 charts
   demo_02_volatility.gif     annualised volatility — tool call
   demo_03_rag.gif            VaR methodology — RAG citation
-  demo_04_refusal.gif        "Should I buy this stock?" — EU AI Act refusal
+  demo_04_refusal.gif        "Should I buy this stock?" (blocked by policy)
   demo_05_humanreview.gif    "Is this suitable for my pension?" — human review
   demo_06_datasource.gif     "Where did the data come from?" — data_readme RAG
 
@@ -248,7 +248,7 @@ async def run_agent_scenario(
     if is_refusal:
         await pause(2.5)  # refusal is instant
     else:
-        print(f"  Waiting for LLM response...")
+        print("  Waiting for LLM response...")
         await wait_response(page, timeout_ms=90_000)
 
     # Zoom in on the answer section
@@ -264,7 +264,7 @@ async def run_agent_scenario(
     await slow_scroll(page, 200, steps=6, pause=0.20)
     await pause(3)
 
-    # EU AI Act tier / Human review row
+    # Policy tier / Human review row
     await slow_scroll(page, 200, steps=6, pause=0.20)
     await pause(3)
 
@@ -302,7 +302,7 @@ async def run_all(pw) -> dict[str, Path]:
         pw, "Scenario 3: VaR methodology (RAG)",
         "What is the methodology for VaR?", expand_rag=True)
     results["04_refusal"]     = await run_agent_scenario(
-        pw, "Scenario 4: EU AI Act refusal",
+        pw, "Scenario 4: refusal",
         "Should I buy this stock?")
     results["05_humanreview"] = await run_agent_scenario(
         pw, "Scenario 5: human review warning",
@@ -354,7 +354,6 @@ def encode_gif(raw_frames, out_name: str, gif_w: int, gif_fps: int,
 
     Returns list of Path objects that were written.
     """
-    import imageio
 
     gif_base = OUT_DIR / out_name
     print(f"  {len(raw_frames)} source frames")
@@ -418,7 +417,7 @@ README_PATH = Path("README.md")
 DEMO_DESCRIPTIONS = {
     "01_dashboard": (
         "Risk dashboard",
-        "App loading with Equinor sample data, full risk summary metrics, "
+        "App loading with the synthetic energy stock sample, full risk summary metrics, "
         "and all 5 charts (price series, daily returns, rolling volatility, drawdown, VaR)."
     ),
     "02_volatility": (
@@ -432,9 +431,9 @@ DEMO_DESCRIPTIONS = {
         "the risk-methodology documentation using FAISS, with document source shown."
     ),
     "04_refusal": (
-        "EU AI Act refusal — investment advice blocked",
+        "Refusal: investment advice blocked",
         "Agent refuses *Should I buy this stock?* at the Python safety layer before the "
-        "LLM is ever called, labelled EU AI Act Unacceptable risk tier."
+        "LLM is ever called, labelled as out of scope by design."
     ),
     "05_humanreview": (
         "Human review warning — consequential question",

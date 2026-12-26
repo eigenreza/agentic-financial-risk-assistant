@@ -28,8 +28,11 @@ tests/
 .coverage
 htmlcov/
 
-# FAISS index (rebuilt at runtime, mounted via volume)
+# FAISS index (built inside the image)
 data/processed/
+
+# Screenshots and videos (not used by the app)
+docs/screenshots/
 
 # Notebooks
 notebooks/

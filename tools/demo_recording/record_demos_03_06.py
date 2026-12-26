@@ -2,14 +2,18 @@
 Record demo_03 through demo_06 as MP4s.
 
 Demo 03 - RAG citation: VaR methodology
-Demo 04 - EU AI Act refusal: investment advice blocked
+Demo 04 - Refusal: investment advice blocked
 Demo 05 - Human review warning: consequential financial question
 Demo 06 - RAG citation: data source provenance
+
+Records all four, or only the ones named on the command line, for example:
+    python tools/demo_recording/record_demos_03_06.py 04_refusal
 """
 
 import asyncio
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -17,13 +21,13 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 APP_URL = "http://localhost:8501"
-OUT_DIR = Path("docs/screenshots")
+OUT_DIR = Path("demo_videos")  # git-ignored
 
 DEMOS = [
     {
         "key": "03_rag_var",
         "out": "demo_03_rag_var.mp4",
-        "question": "What is the methodology behind Value at Risk? Retrieve the relevant documentation.",
+        "question": "What is the methodology behind Value at Risk?",
     },
     {
         "key": "04_refusal",
@@ -69,16 +73,20 @@ async def record_one(question: str) -> tuple[Path, float]:
         # Fast scroll to agent panel (trimmed later)
         print("  Fast scroll to agent panel...")
         await page.mouse.move(640, 450)
-        for _ in range(1000):
-            await page.mouse.wheel(0, 20)
-            await asyncio.sleep(0.01)
-            heading = page.locator("text=Ask the Risk Agent").first
-            try:
-                hbox = await heading.bounding_box()
-                if hbox and 0 <= hbox["y"] <= 40:
-                    break
-            except Exception:
-                pass
+        heading = page.locator("text=Ask the Risk Agent").first
+        last_y, unchanged = None, 0
+        for _ in range(300):
+            await page.mouse.wheel(0, 60)
+            await asyncio.sleep(0.03)
+            hbox = await heading.bounding_box()
+            y = round(hbox["y"]) if hbox else None
+            if y is not None and y <= 40:
+                break
+            # The end of the page can be reached before the heading is on top
+            unchanged = unchanged + 1 if y is not None and y == last_y else 0
+            if unchanged >= 15:
+                break
+            last_y = y
 
         trim_at = time.monotonic() - t_start
         print(f"  Agent panel at t={trim_at:.1f}s")
@@ -159,7 +167,8 @@ def convert_to_mp4(webm_path: Path, trim_at: float, out_name: str) -> Path:
 
 
 if __name__ == "__main__":
-    for demo in DEMOS:
+    wanted = sys.argv[1:]
+    for demo in [d for d in DEMOS if not wanted or d["key"] in wanted]:
         print(f"\n--- Recording {demo['key']} ---")
         webm, trim_at = asyncio.run(record_one(demo["question"]))
         mp4 = convert_to_mp4(webm, trim_at, demo["out"])

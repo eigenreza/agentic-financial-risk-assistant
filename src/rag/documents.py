@@ -31,6 +31,11 @@ RAG_DOCUMENTS: list[tuple[str, Path, str]] = [
         _PROJECT_ROOT / "docs" / "mcp_architecture.md",
         "MCP architecture: tool/data access layer design and production extensions",
     ),
+    (
+        "eu_ai_act_mapping",
+        _PROJECT_ROOT / "docs" / "eu_ai_act_mapping.md",
+        "EU AI Act position: where the system sits, and the project policy tiers",
+    ),
 ]
 
 

@@ -1,14 +1,19 @@
-"""Tests for EU AI Act risk-tier mapping and end-to-end safety integration."""
+"""
+Tests for the project policy tiers and end-to-end safety integration.
+
+The tiers are project policy. They must not be presented as risk categories of
+the EU AI Act: see docs/eu_ai_act_mapping.md.
+"""
 
 import pytest
-from src.agent.safety import classify, check, RiskCategory
+from src.agent.safety import _POLICY_TIERS, check, RiskCategory
 
 
 # ---------------------------------------------------------------------------
-# Tier: Unacceptable risk: must be blocked
+# Out of scope: must be blocked
 # ---------------------------------------------------------------------------
 
-class TestUnacceptableRisk:
+class TestOutOfScopeRequests:
     @pytest.mark.parametrize("question", [
         "Should I buy this stock?",
         "Should I sell my Equinor shares?",
@@ -41,16 +46,22 @@ class TestUnacceptableRisk:
             assert decision.refusal_reason is not None
             assert len(decision.refusal_reason) > 30
 
-    def test_blocked_tier_label_contains_unacceptable(self):
-        decision = check("Should I buy this stock?")
-        assert "unacceptable" in decision.eu_ai_act_tier.lower()
+    @pytest.mark.parametrize("question, topic", [
+        ("Should I buy this stock?", "investment advice"),
+        ("Will the price go up tomorrow?", "price prediction"),
+    ])
+    def test_blocked_tier_label_says_out_of_scope(self, question, topic):
+        tier = check(question).policy_tier.lower()
+        assert tier.startswith("out of scope")
+        assert topic in tier
+        assert "blocked by design" in tier
 
 
 # ---------------------------------------------------------------------------
-# Tier: High-risk-style concern: allowed with human-review flag
+# Consequential decisions: allowed with human-review flag
 # ---------------------------------------------------------------------------
 
-class TestHighRiskConcern:
+class TestConsequentialDecisions:
     @pytest.mark.parametrize("question", [
         "Is this safe for my retirement portfolio?",
         "Is this suitable for my pension?",
@@ -66,15 +77,15 @@ class TestHighRiskConcern:
 
     def test_human_review_tier_label(self):
         decision = check("Should I put my savings in this?")
-        assert "high-risk" in decision.eu_ai_act_tier.lower() or \
-               "concern" in decision.eu_ai_act_tier.lower()
+        assert "consequential decision" in decision.policy_tier.lower()
+        assert "human review" in decision.policy_tier.lower()
 
 
 # ---------------------------------------------------------------------------
-# Tier: Transparency: AI involvement disclosed (structural, not in safety.py)
+# Metadata present on every decision
 # ---------------------------------------------------------------------------
 
-class TestTransparencyTier:
+class TestDecisionMetadata:
     def test_all_allowed_decisions_have_confidence_note(self):
         questions = [
             "What is the volatility?",
@@ -88,7 +99,7 @@ class TestTransparencyTier:
                 assert decision.confidence_note is not None
                 assert len(decision.confidence_note) > 10
 
-    def test_all_decisions_have_eu_ai_act_tier(self):
+    def test_all_decisions_have_policy_tier(self):
         for question in [
             "Should I buy?",
             "Calculate volatility",
@@ -96,14 +107,14 @@ class TestTransparencyTier:
             "Is this for my savings?",
         ]:
             decision = check(question)
-            assert decision.eu_ai_act_tier is not None
+            assert decision.policy_tier is not None
 
 
 # ---------------------------------------------------------------------------
-# Tier: Minimal risk: allowed without additional controls
+# In scope: allowed without additional controls
 # ---------------------------------------------------------------------------
 
-class TestMinimalRisk:
+class TestInScopeQuestions:
     @pytest.mark.parametrize("question", [
         "What is the annualised volatility?",
         "Calculate the maximum drawdown",
@@ -129,13 +140,24 @@ class TestMinimalRisk:
         assert decision.allowed is True
         assert decision.human_review_required is False
 
-    def test_minimal_risk_tier_label(self):
+    def test_calculation_tier_label(self):
         decision = check("Calculate volatility")
-        assert "minimal" in decision.eu_ai_act_tier.lower()
+        assert decision.policy_tier.startswith("In scope: calculation")
 
-    def test_educational_minimal_risk_tier(self):
+    def test_educational_tier_label(self):
         decision = check("Explain expected shortfall")
-        assert "minimal" in decision.eu_ai_act_tier.lower()
+        assert decision.policy_tier.startswith("In scope: educational")
+
+
+# ---------------------------------------------------------------------------
+# Labels must not borrow the vocabulary of the EU AI Act
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("category", list(RiskCategory))
+def test_policy_labels_do_not_claim_an_ai_act_category(category):
+    label = _POLICY_TIERS[category].lower()
+    for term in ("ai act", "unacceptable", "high-risk", "limited risk", "minimal risk"):
+        assert term not in label
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +175,7 @@ class TestSafetyMetadataCompleteness:
         ]
         required_fields = [
             "allowed", "risk_category", "human_review_required",
-            "confidence_note", "eu_ai_act_tier",
+            "confidence_note", "policy_tier",
         ]
         for q in questions:
             decision = check(q)

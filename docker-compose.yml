@@ -11,10 +11,8 @@ services:
       - "8501:8501"
     environment:
       # Pass your API key from the host environment, never hardcode it here
+      - LLM_API_KEY=${LLM_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-    volumes:
-      # Mount data/processed so the FAISS index persists between container restarts
-      - ./data/processed:/app/data/processed
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]

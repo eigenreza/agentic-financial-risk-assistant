@@ -2,12 +2,16 @@
 
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
-from src.risk.returns import simple_returns, cumulative_returns
+from src.risk.returns import simple_returns
 from src.risk.volatility import rolling_volatility
 from src.risk.drawdown import drawdown_series
 from src.risk.var import historical_var
+
+
+def _solid_bar(color: str) -> dict:
+    """Bar style without the white outline, which hides bars this thin."""
+    return dict(color=color, line=dict(color=color, width=1))
 
 
 def price_chart(df: pd.DataFrame, date_col: str = "Date", price_col: str = "Close", title: str = "Price") -> go.Figure:
@@ -21,7 +25,7 @@ def returns_chart(df: pd.DataFrame, date_col: str = "Date", price_col: str = "Cl
     r = simple_returns(df[price_col])
     dates = df[date_col].iloc[1:].reset_index(drop=True)
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=dates, y=r.values, name="Daily Return", marker_color="#2ca02c"))
+    fig.add_trace(go.Bar(x=dates, y=r.values, name="Daily Return", marker=_solid_bar("#2ca02c")))
     fig.update_layout(title="Daily Simple Returns", xaxis_title="Date", yaxis_title="Return", template="plotly_white", height=350)
     return fig
 
@@ -56,15 +60,15 @@ def var_chart(df: pd.DataFrame, date_col: str = "Date", price_col: str = "Close"
     var_line = historical_var(df[price_col], confidence)
     dates = df[date_col].iloc[1:].reset_index(drop=True)
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=dates, y=r.values, name="Daily Return", marker_color="#aec7e8"))
+    fig.add_trace(go.Bar(x=dates, y=r.values, name="Daily Return", marker=_solid_bar("#6f9fd8")))
     fig.add_hline(
         y=-var_line,
         line_dash="dash",
         line_color="red",
-        annotation_text=f"VaR {int(confidence*100)}% = {var_line:.2%}",
+        annotation_text=f"VaR {confidence:.0%} = {var_line:.2%}",
     )
     fig.update_layout(
-        title=f"Returns with {int(confidence*100)}% Historical VaR",
+        title=f"Returns with {confidence:.0%} Historical VaR",
         xaxis_title="Date", yaxis_title="Return",
         template="plotly_white", height=350,
     )

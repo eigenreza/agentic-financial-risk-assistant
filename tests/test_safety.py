@@ -5,6 +5,7 @@ from src.agent.safety import (
     classify,
     check,
     annotate_response,
+    remove_model_review_section,
     RiskCategory,
     SafetyDecision,
 )
@@ -42,6 +43,22 @@ class TestClassify:
     def test_savings_flagged(self):
         assert classify("Should I put my savings in this?") == RiskCategory.AMBIGUOUS_DECISION
 
+    @pytest.mark.parametrize("question", [
+        "Would this be a safe place for my children's savings?",
+        "Is this suitable for our joint pension?",
+        "Does this fit my wife\u2019s retirement?",
+        "Is my money safe in this asset?",
+    ])
+    def test_family_money_flagged(self, question):
+        assert classify(question) == RiskCategory.AMBIGUOUS_DECISION
+
+    @pytest.mark.parametrize("question", [
+        "Summarise my data in plain words",
+        "How is portfolio risk defined?",
+    ])
+    def test_other_wording_not_flagged(self, question):
+        assert classify(question) != RiskCategory.AMBIGUOUS_DECISION
+
     def test_retirement_flagged(self):
         assert classify("Is this safe for my retirement portfolio?") == RiskCategory.AMBIGUOUS_DECISION
 
@@ -65,6 +82,24 @@ class TestClassify:
 
     def test_safety_rules_educational(self):
         assert classify("What safety rules does this system follow?") == RiskCategory.SAFE_EDUCATIONAL
+
+    @pytest.mark.parametrize("question", [
+        "What is the annualised volatility of this dataset?",
+        "What is the 95% Value at Risk?",
+        "What was the maximum drawdown and when did it happen?",
+        "Give me a full risk summary for this dataset",
+    ])
+    def test_request_for_a_number_is_a_calculation(self, question):
+        assert classify(question) == RiskCategory.TECHNICAL_CALCULATION
+
+    @pytest.mark.parametrize("question", [
+        "What is Value-at-Risk?",
+        "What is the methodology used to calculate volatility?",
+        "What are the limitations of VaR?",
+        "Does this question require human review?",
+    ])
+    def test_request_for_an_explanation_is_educational(self, question):
+        assert classify(question) == RiskCategory.SAFE_EDUCATIONAL
 
     def test_case_insensitive(self):
         assert classify("SHOULD I BUY THIS STOCK?") == RiskCategory.HIGH_RISK_ADVICE
@@ -122,10 +157,10 @@ class TestCheck:
         decision = check("What is VaR?")
         assert isinstance(decision, SafetyDecision)
 
-    def test_eu_ai_act_tier_present(self):
+    def test_policy_tier_present(self):
         decision = check("What is the volatility?")
-        assert decision.eu_ai_act_tier is not None
-        assert len(decision.eu_ai_act_tier) > 0
+        assert decision.policy_tier is not None
+        assert len(decision.policy_tier) > 0
 
     def test_confidence_note_present(self):
         decision = check("What is the drawdown?")
@@ -133,11 +168,18 @@ class TestCheck:
 
     def test_blocked_has_correct_tier(self):
         decision = check("Should I buy this stock?")
-        assert "unacceptable" in decision.eu_ai_act_tier.lower()
+        assert decision.policy_tier == (
+            "Out of scope: investment advice, blocked by design"
+        )
 
-    def test_calculation_has_minimal_risk_tier(self):
+    def test_refusal_wording_fits_any_data_source(self):
+        reason = check("Should I buy this stock?").refusal_reason
+        assert "selected dataset" in reason
+        assert "uploaded" not in reason
+
+    def test_calculation_is_in_scope(self):
         decision = check("Calculate volatility")
-        assert "minimal" in decision.eu_ai_act_tier.lower()
+        assert decision.policy_tier.startswith("In scope")
 
 
 # ---------------------------------------------------------------------------
@@ -158,11 +200,11 @@ class TestAnnotateResponse:
         assert "human_review_required" in response
         assert response["human_review_required"] is False
 
-    def test_adds_eu_ai_act_tier(self):
+    def test_adds_policy_tier(self):
         response = {"answer": "...", "basis": "calculation"}
         decision = check("Calculate drawdown")
         annotate_response(response, decision)
-        assert "eu_ai_act_tier" in response
+        assert "policy_tier" in response
 
     def test_human_review_warning_prepended(self):
         response = {"answer": "The risk metrics are...", "basis": "calculation"}
@@ -176,3 +218,31 @@ class TestAnnotateResponse:
         decision = check("What is the volatility?")
         annotate_response(response, decision)
         assert response["answer"] == original_answer
+
+
+# ---------------------------------------------------------------------------
+# remove_model_review_section()
+# ---------------------------------------------------------------------------
+
+class TestRemoveModelReviewSection:
+    @pytest.mark.parametrize("heading", [
+        "## Human Review Flag",
+        "### 5. Human-review flag: none",
+        "**\u26a0\ufe0f Human Review Required**",
+        "**Human review recommended:**",
+    ])
+    def test_section_removed_up_to_next_heading(self, heading):
+        answer = f"## Result\nVaR is 2%.\n\n{heading}\nAsk an expert.\n\n## Limits\nOne day."
+        cleaned = remove_model_review_section(answer)
+        assert "expert" not in cleaned
+        assert "review" not in cleaned.lower()
+        assert "VaR is 2%." in cleaned
+        assert "One day." in cleaned
+
+    def test_trailing_section_and_divider_removed(self):
+        answer = "VaR is 2%.\n\n---\n\n## Human Review Flag\n\nAsk an expert."
+        assert remove_model_review_section(answer) == "VaR is 2%."
+
+    def test_other_text_untouched(self):
+        answer = "## Human Review Protocol\nQuestions about savings are flagged."
+        assert remove_model_review_section(answer) == answer

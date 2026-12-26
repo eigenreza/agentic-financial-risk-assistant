@@ -58,7 +58,7 @@ The annualised volatility computed over a rolling window (default: 21 trading da
 sigma_rolling(t, w) = std(log_returns[t-w:t]) * sqrt(252)
 ```
 
-Rolling volatility reveals changes in risk level over time, including stress periods.
+Rolling volatility reveals changes in risk level over time, including stress periods. The dashboard shows it as a chart. The agent tool `calculate_rolling_volatility` returns the latest value, the average, and the lowest and highest values with their dates.
 
 **Limitations:**
 - Volatility is backward-looking. It measures past price variation, not future risk.
@@ -85,21 +85,27 @@ The worst peak-to-trough decline over the entire period:
 MDD = min(DD_t for all t)
 ```
 
+Three dates describe the episode:
+
+- **Peak date:** the last day the price stood at its high before the decline.
+- **Trough date:** the day of the lowest close, where the maximum drawdown is measured.
+- **Recovery date:** the first close back at or above the peak, or "not recovered" if that never happens in the sample.
+
 Maximum drawdown is widely used as a measure of downside risk and the psychological difficulty of holding through a losing period.
 
 **Limitations:**
 - Maximum drawdown is path-dependent and sensitive to the start and end dates of the analysis period.
-- It does not indicate the time required to recover from the trough.
+- The percentage alone does not show how long the decline or the recovery took. The dates and durations reported with it do.
 - Past maximum drawdown underestimates future drawdown if the analysis window does not include a severe market stress event.
 
 ---
 
 ## 4. Value-at-Risk (VaR)
 
-VaR answers: "What is the maximum loss I should expect to not exceed on X% of trading days?"
+Value at Risk (VaR) answers: "What is the maximum loss I should expect to not exceed on X% of trading days?"
 
-### Historical simulation VaR
-Ranks all observed daily simple returns and takes the empirical quantile:
+### Historical simulation Value at Risk
+Ranks all daily simple returns of the full period and takes the empirical quantile:
 
 ```
 VaR(confidence) = -percentile(simple_returns, (1 - confidence) * 100)
@@ -107,7 +113,7 @@ VaR(confidence) = -percentile(simple_returns, (1 - confidence) * 100)
 
 A 95% historical VaR of 3% means that on 95% of historical trading days, the daily loss did not exceed 3%.
 
-### Parametric (Gaussian) VaR
+### Parametric (Gaussian) Value at Risk
 Assumes returns are normally distributed with observed mean and standard deviation:
 
 ```
@@ -116,9 +122,11 @@ VaR(confidence) = -(mu - z * sigma)
 
 where `z` is the standard normal quantile at the confidence level (e.g. z = 1.645 for 95%).
 
+A 99% parametric VaR of 3% means that, if returns followed this normal distribution, the daily loss would stay within 3% with 99% probability. It is a model estimate, not a count of past trading days.
+
 **Limitations:**
-- Historical VaR assumes future returns follow the same distribution as the sample period. It underestimates risk if the sample period was unusually calm.
-- Parametric VaR assumes normality. Financial returns have fat tails, extreme losses occur more often than the normal distribution predicts.
+- Historical Value at Risk assumes future returns follow the same distribution as the sample period. It underestimates risk if the sample period was unusually calm.
+- Parametric VaR assumes normality. Financial returns have fat tails: extreme losses occur more often than the normal distribution predicts. As a result, the normal model often overstates the risk at 95% (VaR too high) and understates the risk at 99% (VaR too low). The synthetic energy stock sample shows this.
 - Both are one-day, single-asset estimates. They do not account for multi-day holding periods, liquidity risk, or portfolio correlation.
 - VaR does not describe the size of losses beyond the threshold.
 
@@ -143,6 +151,8 @@ ES is always >= VaR. It is considered a more complete measure of tail risk becau
 
 ## 6. Rolling risk metrics
 
+These functions belong to the risk engine library (`src/risk/rolling.py`). The app itself only uses rolling volatility, in a chart and in an agent tool. The VaR and Expected Shortfall it reports always use the full period of the selected dataset.
+
 ### Rolling mean return
 The annualised average return over a rolling window:
 
@@ -151,7 +161,7 @@ mean_return_rolling(t, w) = mean(simple_returns[t-w:t]) * 252
 ```
 
 ### Rolling VaR
-The historical VaR computed over a rolling lookback window (default: 63 trading days, approximately one quarter):
+A library function that the app does not use. It computes the historical VaR over a rolling lookback window (default: 63 trading days, approximately one quarter):
 
 ```
 VaR_rolling(t, w) = -percentile(simple_returns[t-w:t], (1 - confidence) * 100)

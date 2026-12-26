@@ -19,7 +19,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 APP_URL = "http://localhost:8501"
-OUT_DIR = Path("docs/screenshots")
+OUT_DIR = Path("demo_videos")  # git-ignored
 QUESTION = "What is the annualised volatility? Walk me through the calculation and use LaTeX for the math."
 
 
@@ -49,16 +49,20 @@ async def record() -> tuple[Path, float]:
         # Scroll fast to agent panel (will be trimmed)
         print("Fast scroll to agent panel (will be trimmed)...")
         await page.mouse.move(640, 450)
-        for _ in range(1000):
-            await page.mouse.wheel(0, 20)
-            await asyncio.sleep(0.01)
-            heading = page.locator("text=Ask the Risk Agent").first
-            try:
-                hbox = await heading.bounding_box()
-                if hbox and 0 <= hbox["y"] <= 40:
-                    break
-            except Exception:
-                pass
+        heading = page.locator("text=Ask the Risk Agent").first
+        last_y, unchanged = None, 0
+        for _ in range(300):
+            await page.mouse.wheel(0, 60)
+            await asyncio.sleep(0.03)
+            hbox = await heading.bounding_box()
+            y = round(hbox["y"]) if hbox else None
+            if y is not None and y <= 40:
+                break
+            # The end of the page can be reached before the heading is on top
+            unchanged = unchanged + 1 if y is not None and y == last_y else 0
+            if unchanged >= 15:
+                break
+            last_y = y
 
         # Record timestamp — this is where the trimmed video will start
         trim_at = time.monotonic() - t_start

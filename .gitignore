@@ -66,6 +66,9 @@ logs/
 *_out.txt
 *_err.txt
 
+# Demo recordings (uploaded separately, not stored in the repository)
+demo_videos/
+
 # Docker: .dockerignore is tracked by git, do not ignore it
 
 # Distribution

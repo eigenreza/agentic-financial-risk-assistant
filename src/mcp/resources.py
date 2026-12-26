@@ -24,7 +24,7 @@ _RESOURCE_DESCRIPTIONS: dict[str, str] = {
     "risk_methodology": "Risk methodology: definitions and formulae for all risk metrics",
     "responsible_ai":   "Responsible AI policy: safety rules, uncertainty handling, human-review protocol",
     "mcp_architecture": "MCP architecture: how the tool/data access layer is structured",
-    "eu_ai_act_mapping":"EU AI Act risk-tier mapping: how the system maps to AI governance tiers",
+    "eu_ai_act_mapping":"EU AI Act position: where the system sits under the Act, and the project policy tiers",
 }
 
 

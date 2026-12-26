@@ -1,24 +1,27 @@
 """LangChain tool-calling agent for financial risk analysis."""
 
 import os
+import threading
 import time
 import logging
 import pandas as pd
 
 from src.agent.prompts import SYSTEM_PROMPT, NO_DATA_MESSAGE
-from src.agent.tools import set_context, get_all_tools
 from src.agent.safety import check, annotate_response
 
 logger = logging.getLogger(__name__)
 
 last_tool_calls: list[str] = []
 
+# Held while the heavy libraries are imported, see _import_libraries()
+_import_lock = threading.Lock()
+
 # Keywords that suggest a methodology/data-source question suitable for RAG
 _RAG_KEYWORDS = (
     "what is", "how is", "how does", "explain", "define", "definition",
-    "methodology", "formula", "calculation", "method", "approach",
+    "methodology", "formula", "calculation", "method", "approach", "human review",
     "where did", "data source", "data come from", "dataset", "sample",
-    "safety", "rule", "policy", "limitation", "limitation",
+    "safety", "rule", "policy", "limitation",
     "mcp", "architecture", "responsible", "eu ai", "act",
     "expected shortfall", "value-at-risk", "var", "drawdown", "volatility",
     "return", "log return",
@@ -74,6 +77,7 @@ def _build_agent():
     from langchain_anthropic import ChatAnthropic
     from langchain.agents import create_tool_calling_agent, AgentExecutor
     from langchain_core.prompts import ChatPromptTemplate
+    from src.agent.tools import get_all_tools
 
     # Resolve API key from LLM_API_KEY (preferred) or ANTHROPIC_API_KEY
     api_key = (
@@ -112,7 +116,8 @@ def run_agent(
     rolling_window: int = 21,
 ) -> dict:
     """
-    Run the agent on a user question and return a structured response dict:
+    Run the agent on a user question and return a structured response dict.
+    prices should carry a DatetimeIndex so that tools can report dates.
     {
         "answer":      str,
         "tool_calls":  list[str],
@@ -134,7 +139,7 @@ def run_agent(
             "basis": "no_data",
             "risk_category": "no_data",
             "human_review_required": False,
-            "eu_ai_act_tier": "",
+            "policy_tier": "",
             "confidence_note": "",
             "error": None,
         }
@@ -150,10 +155,13 @@ def run_agent(
             "basis": "blocked",
             "risk_category": decision.risk_category.value,
             "human_review_required": False,
-            "eu_ai_act_tier": decision.eu_ai_act_tier,
+            "policy_tier": decision.policy_tier,
             "confidence_note": decision.confidence_note,
             "error": None,
         }
+
+    _import_libraries()
+    from src.agent.tools import set_context
 
     set_context(prices, dataset_label, confidence, rolling_window)
 
@@ -234,3 +242,37 @@ def run_agent(
 
 def api_key_available() -> bool:
     return _has_api_key()
+
+
+def _import_libraries() -> None:
+    """
+    Import the heavy libraries, one thread at a time.
+
+    A question can arrive while warm_up() is still importing. Importing the
+    transformers package from two threads at once fails, and the answer would
+    lose its documents, so the second thread waits here.
+    """
+    with _import_lock:
+        import langchain.agents  # noqa: F401
+        import langchain_anthropic  # noqa: F401
+        import src.agent.tools  # noqa: F401
+        try:
+            import src.rag.retriever  # noqa: F401
+        except Exception as e:
+            logger.warning("Document retrieval is not available: %s", e)
+
+
+def warm_up() -> None:
+    """
+    Load the slow parts of the agent (LLM client, embedding model, index).
+
+    Runs in the background once the dashboard is on screen. A failure here is
+    only logged: run_agent() handles the same problem when a question arrives.
+    """
+    try:
+        _import_libraries()
+        from src.rag import retriever
+
+        retriever.warm_up()
+    except Exception as e:
+        logger.warning("Agent warm-up failed: %s", e)

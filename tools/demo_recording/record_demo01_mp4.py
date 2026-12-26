@@ -17,7 +17,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 APP_URL = "http://localhost:8501"
-OUT_DIR = Path("docs/screenshots")
+OUT_DIR = Path("demo_videos")  # git-ignored
 
 
 async def record() -> Path:
@@ -81,7 +81,7 @@ def convert_to_mp4(webm_path: Path) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / "demo_01_dashboard.mp4"
 
-    print(f"Converting to MP4...")
+    print("Converting to MP4...")
     result = subprocess.run([
         "ffmpeg", "-y",
         "-i", str(webm_path),

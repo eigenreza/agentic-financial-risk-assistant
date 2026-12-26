@@ -3,18 +3,24 @@ MCP-style structured tool wrappers for the financial risk engine.
 
 Each wrapper accepts a typed input dict, calls the existing risk functions,
 and returns a structured output dict with metadata (tool name, assumptions,
-limitations). This layer separates agent orchestration from tool execution —
-the agent never calls risk functions directly; it goes through these wrappers.
+limitations). The MCP server in server.py registers these wrappers, so any MCP
+client can use the risk engine without importing it.
 """
 
-import json
 import pandas as pd
 
-from src.risk.volatility import daily_volatility, annualised_volatility
-from src.risk.drawdown import max_drawdown, max_drawdown_date
-from src.risk.var import historical_var, parametric_var, expected_shortfall
-from src.risk.returns import simple_returns, log_returns, cumulative_returns
-from src.risk.rolling import rolling_volatility, rolling_var, stress_period_flag
+from src.risk.volatility import (
+    annualised_volatility,
+    daily_volatility,
+    describe_rolling_volatility,
+)
+from src.risk.drawdown import (
+    describe_episode_dates,
+    describe_episode_durations,
+    max_drawdown_episode,
+)
+from src.risk.var import describe_var, expected_shortfall, historical_var, parametric_var
+from src.risk.returns import simple_returns
 
 
 # ---------------------------------------------------------------------------
@@ -53,33 +59,58 @@ def mcp_calculate_volatility(prices: pd.Series, annualise: bool = True) -> dict:
     }
 
 
+def mcp_calculate_rolling_volatility(prices: pd.Series, window: int = 21) -> dict:
+    """
+    MCP tool: calculate rolling annualised volatility.
+
+    Input:  prices (pd.Series; a DatetimeIndex is needed to report dates),
+            window (int, trading days, default 21)
+    Output: structured dict with the latest, average, lowest, and highest values, metadata
+    """
+    return {
+        "tool": "calculate_rolling_volatility",
+        "version": "1.0",
+        "inputs": {"window": window},
+        "outputs": describe_rolling_volatility(prices, window),
+        "metadata": {
+            "assumptions": (
+                f"Standard deviation of log returns over the last {window} trading days, "
+                "annualised by multiplying by sqrt(252). "
+                "Each date is the last day of its window."
+            ),
+            "limitations": (
+                "Backward-looking. A short window reacts quickly but gives a noisy estimate."
+            ),
+            "observations_used": len(prices),
+        },
+    }
+
+
 def mcp_calculate_drawdown(prices: pd.Series) -> dict:
     """
-    MCP tool: calculate maximum drawdown and drawdown date.
+    MCP tool: calculate maximum drawdown and when it happened.
 
-    Input:  prices (pd.Series with DatetimeIndex or default index)
-    Output: structured dict with max drawdown, trough date, metadata
+    Input:  prices (pd.Series; a DatetimeIndex is needed to report dates)
+    Output: structured dict with max drawdown, peak, trough and recovery dates,
+            durations, metadata
     """
-    mdd = max_drawdown(prices)
-
-    try:
-        trough_date = str(max_drawdown_date(prices))
-    except Exception:
-        trough_date = "unavailable"
+    episode = max_drawdown_episode(prices)
 
     return {
         "tool": "calculate_drawdown",
         "version": "1.0",
         "inputs": {},
         "outputs": {
-            "max_drawdown": round(mdd, 6),
-            "max_drawdown_pct": f"{mdd:.4%}",
-            "trough_date": trough_date,
+            "max_drawdown": round(episode.depth, 6),
+            "max_drawdown_pct": f"{episode.depth:.4%}",
+            **describe_episode_dates(episode),
+            **describe_episode_durations(episode),
         },
         "metadata": {
             "assumptions": (
                 "Drawdown = (current_price - running_peak) / running_peak. "
-                "Maximum drawdown is the worst peak-to-trough decline over the full period."
+                "Maximum drawdown is the worst peak-to-trough decline over the full period. "
+                "Recovery is the first close back at or above the peak."
             ),
             "limitations": (
                 "Backward-looking. Past drawdowns are not predictive of future drawdowns."
@@ -116,10 +147,7 @@ def mcp_calculate_var(
             "var_pct": f"{var_value:.4%}",
             "confidence_level": confidence,
             "method": method,
-            "interpretation": (
-                f"With {int(confidence * 100)}% confidence, the one-day loss will not "
-                f"exceed {var_value:.4%} (based on historical data)."
-            ),
+            "interpretation": describe_var(f"{var_value:.4%}", confidence, method),
         },
         "metadata": {
             "method_note": method_note,
@@ -129,7 +157,7 @@ def mcp_calculate_var(
             ),
             "limitations": (
                 "VaR does not quantify losses beyond the threshold. "
-                "Does not account for liquidity risk or fat tails (historical method)."
+                "Does not account for liquidity risk. The parametric method ignores fat tails."
             ),
             "observations_used": len(prices),
         },
@@ -159,9 +187,9 @@ def mcp_calculate_expected_shortfall(
             "var_pct": f"{var:.4%}",
             "confidence_level": confidence,
             "interpretation": (
-                f"On the worst {int((1 - confidence) * 100)}% of trading days, "
+                f"On the worst {1 - confidence:.0%} of trading days, "
                 f"the average loss is {es:.4%}, "
-                f"exceeding the {int(confidence * 100)}% VaR of {var:.4%}."
+                f"exceeding the {confidence:.0%} VaR of {var:.4%}."
             ),
         },
         "metadata": {
@@ -190,7 +218,7 @@ def mcp_generate_risk_summary(
     """
     r = simple_returns(prices)
     av = annualised_volatility(prices)
-    mdd = max_drawdown(prices)
+    episode = max_drawdown_episode(prices)
     hvar = historical_var(prices, confidence)
     pvar = parametric_var(prices, confidence)
     es = expected_shortfall(prices, confidence)
@@ -204,7 +232,14 @@ def mcp_generate_risk_summary(
             "observations": len(prices),
             "mean_daily_return_pct": f"{r.mean():.4%}",
             "annualised_volatility_pct": f"{av:.4%}",
-            "max_drawdown_pct": f"{mdd:.4%}",
+            "max_drawdown_pct": f"{episode.depth:.4%}",
+            **{
+                f"max_drawdown_{key}": value
+                for key, value in {
+                    **describe_episode_dates(episode),
+                    **describe_episode_durations(episode),
+                }.items()
+            },
             "historical_var_pct": f"{hvar:.4%}",
             "parametric_var_pct": f"{pvar:.4%}",
             "expected_shortfall_pct": f"{es:.4%}",
@@ -213,7 +248,7 @@ def mcp_generate_risk_summary(
         "metadata": {
             "assumptions": (
                 f"All metrics computed from daily closing prices. "
-                f"VaR and ES at {int(confidence * 100)}% confidence. "
+                f"VaR and ES at {confidence:.0%} confidence. "
                 "Volatility annualised using sqrt(252) trading days."
             ),
             "limitations": (

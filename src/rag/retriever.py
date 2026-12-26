@@ -4,6 +4,7 @@ with source attribution.
 """
 
 import logging
+import threading
 from functools import lru_cache
 
 import numpy as np
@@ -13,8 +14,11 @@ from src.rag.ingest import build_index, _EMBEDDING_MODEL
 
 logger = logging.getLogger(__name__)
 
-_TOP_K = 3          # number of chunks to return per query
+_TOP_K = 5          # number of chunks to return per query
 _MIN_SCORE = 0.25   # minimum cosine similarity to include a chunk
+
+# Lets a question wait for a warm-up in progress instead of loading twice
+_load_lock = threading.Lock()
 
 
 @lru_cache(maxsize=1)
@@ -26,6 +30,18 @@ def _get_index_and_chunks():
 @lru_cache(maxsize=1)
 def _get_model() -> SentenceTransformer:
     return SentenceTransformer(_EMBEDDING_MODEL)
+
+
+def _load() -> tuple:
+    """Return (index, chunks, model), loading each of them at most once."""
+    with _load_lock:
+        index, chunks = _get_index_and_chunks()
+        return index, chunks, _get_model()
+
+
+def warm_up() -> None:
+    """Load the index and the embedding model before the first question."""
+    _load()
 
 
 def retrieve(query: str, top_k: int = _TOP_K, min_score: float = _MIN_SCORE) -> list[dict]:
@@ -40,8 +56,7 @@ def retrieve(query: str, top_k: int = _TOP_K, min_score: float = _MIN_SCORE) -> 
         }
     Sorted by score descending. Empty list if no chunks meet min_score.
     """
-    index, chunks = _get_index_and_chunks()
-    model = _get_model()
+    index, chunks, model = _load()
 
     query_vec = model.encode([query], normalize_embeddings=True)
     query_vec = np.array(query_vec, dtype="float32")

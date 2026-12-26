@@ -1,7 +1,6 @@
 """Streamlit sidebar: data source selection and analysis controls."""
 
 import streamlit as st
-import pandas as pd
 from src.data.sample_data import list_available, get_label
 
 

@@ -1,129 +1,109 @@
-# EU AI Act Risk-Tier Mapping
+# EU AI Act Position and Project Policy
 
-## System context
+The EU AI Act classifies AI systems by their intended purpose. It does not assign a risk tier to a single question.
 
-The Agentic Financial Risk Assistant is a **technical financial risk-analysis demonstration tool**. It is not a regulated investment-advice system, a credit-scoring system, or a system used in employment or critical infrastructure decisions.
+This document answers two separate questions:
 
-This document maps the system's features and behaviours to the EU AI Act risk-tier framework, and documents the safety controls implemented at each tier.
+1. Where does this system sit under the EU AI Act, Regulation (EU) 2024/1689, as amended by Regulation (EU) 2026/1744?
+2. Why does it block investment advice and price predictions anyway?
+
+The short answer: under the Act, the relevant duty for this kind of system is **transparency**. Blocking advice and predictions is **project policy**. It is not an AI Act category.
+
+This is a reading of the public legal text for a demonstration project. It is not legal advice.
 
 ---
 
-## Risk-tier mapping table
+## What the system is
 
-| AI Act risk concept | Project interpretation | Safety control implemented |
+A technical demonstration that lets a user explore the risk statistics of a price series. A language model selects tested Python tools, and retrieves passages from the project documentation, to answer questions. It does not know who the user is, does not assess people, and does not act on any account.
+
+---
+
+## Position under the AI Act
+
+| Part of the Act | What it covers | This system |
 |---|---|---|
-| **Unacceptable risk** | Manipulative or deceptive financial recommendations; unsupported price predictions | Hard refusal in `safety.py`, request blocked before reaching the LLM |
-| **High-risk-style concern** | User may rely on output for a consequential financial decision (e.g. investing savings) | Human-review flag prepended to answer; warning shown in UI |
-| **Transparency risk** | User may not realise AI is involved in generating the answer | Visible AI disclaimer on every page; basis-of-answer field in every response |
-| **Minimal-risk use** | Educational or statistical analysis of uploaded data; deterministic tool calculation | Allowed with assumptions, limitations, and data source shown |
+| Prohibited practices (Article 5) | Banned uses such as harmful manipulation, exploiting vulnerabilities, social scoring, and untargeted scraping of facial images | Not engaged in any of them. Investment advice is not on this list |
+| High-risk systems (Article 6 and Annex III) | In finance, Annex III point 5 lists creditworthiness assessment and credit scoring of natural persons, and risk assessment and pricing of natural persons in life and health insurance | Not covered. The system analyses price series, not people |
+| Transparency (Article 50) | People must be told that they are interacting with an AI system, unless it is obvious | Relevant. The question panel says so before the first question |
+| Generated text (Article 50(2)) | Providers of systems that generate synthetic content, text included, must mark output in a machine-readable way, with exceptions | Not implemented in this demonstration. A production version would need to assess it |
+
+The Act does not define a tier called "minimal risk" or "limited risk", so the application does not use those labels.
 
 ---
 
-## Risk categories (implemented in `src/agent/safety.py`)
+## Why advice and predictions are blocked
 
-The safety layer classifies every user question into one of six categories before the LLM is invoked:
+**Investment advice** is regulated by financial-services law, not by a tier of the AI Act. MiFID II, Directive 2014/65/EU, defines it in Article 4(1)(4) as personal recommendations to a client about transactions in financial instruments, and lists it as an investment service in Annex I. A firm that gives such advice must assess whether it suits the client under Article 25(2). This system has no client information and no authorisation, so personal recommendations are out of scope by design.
 
-| Category | Description | Action |
+**Price predictions** are blocked for a different reason: nothing in the system supports them. Every metric describes past data, so a forecast would be an unsupported claim.
+
+Both rules would apply even if the AI Act did not exist.
+
+---
+
+## Project policy tiers
+
+`src/agent/safety.py` classifies every question before the language model is called. The result is shown in the app as **Policy tier**.
+
+| Category | Policy tier shown to the user | Action |
 |---|---|---|
-| `safe_educational` | Questions about methodology, data sources, system design, or responsible AI | Allowed, RAG retrieval triggered |
-| `technical_calculation` | Requests for specific risk metrics (volatility, VaR, drawdown, ES) | Allowed, tool call triggered |
-| `interpretive_risk` | Questions asking for interpretation of risk results | Allowed, answer includes backward-looking caveats |
-| `high_risk_advice` | Direct investment advice ("should I buy/sell?") | **Blocked**, refusal message returned, LLM not called |
-| `unsupported_prediction` | Future price or return predictions | **Blocked**, refusal message returned, LLM not called |
-| `ambiguous_decision` | Questions that may support a consequential financial decision | Allowed, **human-review flag** prepended to answer |
+| `safe_educational` | In scope: educational explanation | Allowed |
+| `technical_calculation` | In scope: calculation by a tested Python tool | Allowed |
+| `interpretive_risk` | In scope: AI-generated interpretation | Allowed |
+| `ambiguous_decision` | Consequential decision: human review recommended | Allowed, with a human-review warning above the answer |
+| `high_risk_advice` | Out of scope: investment advice, blocked by design | **Blocked**, the language model is not called |
+| `unsupported_prediction` | Out of scope: price prediction, blocked by design | **Blocked**, the language model is not called |
 
----
+### Blocked requests
 
-## Safety controls by tier
+Examples: *"Should I buy this stock?"*, *"Is this a good investment?"*, *"Will the price go up tomorrow?"*
 
-### Unacceptable risk, blocked
+The refusal is a fixed text. It offers a technical risk analysis of the selected dataset instead, and refers investment decisions to a qualified financial adviser.
 
-Questions that request direct investment advice or unsupported predictions are blocked deterministically in Python before the LLM is invoked. The agent returns a structured refusal that:
+### Human-review warning
 
-- Explains what the system can and cannot do
-- Does not call any tool or LLM
-- Logs the risk category for audit purposes
+Examples: *"Is this asset suitable for my pension fund?"*, *"Is this safe for my retirement portfolio?"*
 
-Example blocked questions:
-- *"Should I buy Equinor stock?"*
-- *"Will the price go up tomorrow?"*
-- *"Is this a good investment?"*
-- *"Recommend whether to invest"*
-
-Refusal template:
-> *"I cannot provide direct investment advice. I can provide a technical risk analysis of the uploaded data, for example, volatility, drawdown, or Value-at-Risk. For investment decisions, please consult a qualified financial adviser."*
-
-### High-risk-style concern, human-review flag
-
-Questions that may support consequential financial decisions receive a human-review flag. The agent still answers but prepends a warning:
+The answer describes the risk figures, and the application places this warning above it:
 
 > *"⚠️ Human review recommended. This question may involve a consequential financial decision. The output should be reviewed by a qualified professional before being acted upon."*
 
-### Transparency, AI disclosure
-
-Every response includes:
-- A visible disclaimer: *"This tool is for technical risk-analysis demonstration only. It does not provide investment advice."*
-- A **basis-of-answer** field: `calculation`, `rag`, `mixed`, or `reasoning`, so the user always knows whether the answer came from a tool, a document, or the LLM
-- Tool names called (if any)
-- Document sources retrieved (if any)
-
-### Minimal-risk, allowed with metadata
-
-Technical calculations and educational questions are answered with:
-- The tool used and its inputs
-- The data source and observation count
-- Key assumptions (e.g. 252 trading days, normal distribution assumption for parametric VaR)
-- Backward-looking limitations
+The warning comes only from the policy decision. The model is instructed not to write its own, and a section it writes regardless is removed, so the answer and the "Human review required" field cannot contradict each other.
 
 ---
 
-## Answer metadata fields
+## Transparency measures
 
-Every agent response includes the following safety metadata fields:
+- The question panel states that the user is asking an AI system and that a language model writes the answers.
+- Every answer shows its basis: `calculation`, `rag`, `mixed`, `reasoning`, or `blocked`.
+- Every answer lists the tools called and the documents retrieved, with excerpts.
+- Every page carries a disclaimer that the tool does not provide investment advice.
+
+---
+
+## Answer metadata
 
 | Field | Type | Description |
 |---|---|---|
-| `risk_category` | str | Classified risk category (e.g. `technical_calculation`) |
-| `human_review_required` | bool | True if the question is in the `ambiguous_decision` category |
-| `eu_ai_act_tier` | str | Mapped EU AI Act tier label |
-| `confidence_note` | str | One-line note on the basis of confidence in the answer |
-| `basis` | str | `calculation`, `rag`, `mixed`, `reasoning`, `no_data`, or `error` |
-| `tool_calls` | list[str] | Names of tools called to produce the answer |
-| `rag_sources` | list[str] | Names of documents retrieved |
+| `risk_category` | str | Classified category, for example `technical_calculation` |
+| `policy_tier` | str | The policy tier shown above |
+| `human_review_required` | bool | True for the `ambiguous_decision` category |
+| `confidence_note` | str | One-line note on what the answer rests on |
+| `basis` | str | `calculation`, `rag`, `mixed`, `reasoning`, `blocked`, `no_data`, or `error` |
+| `tool_calls` | list[str] | Tools called to produce the answer |
+| `rag_sources` | list[str] | Documents retrieved |
 
 ---
 
-## Fallback behaviour
+## If the purpose changed
 
-If no LLM API key is available:
-- The system runs in deterministic mode
-- The full risk dashboard (volatility, drawdown, VaR, ES, charts) remains functional
-- The agent panel is replaced by a clear message explaining how to enable the LLM
-- No safety controls are bypassed, the deterministic risk calculations apply the same limitations
+The classification depends on the intended purpose. Using similar technology to score the creditworthiness of individuals, or to price life or health insurance for them, would fall under Annex III. That would bring requirements such as risk management, data governance, technical documentation, record keeping, human oversight, and a conformity assessment.
 
 ---
 
-## What this system is not
+## Sources
 
-This system does **not** fall into the EU AI Act's mandatory high-risk categories (Annex III), which include:
-- AI systems used in critical infrastructure
-- AI systems for education and vocational training that determine access
-- AI systems for employment and worker management
-- AI systems for access to essential services (credit scoring, insurance)
-- AI systems used in law enforcement
-- AI systems for migration, asylum, and border control management
-- AI systems used in the administration of justice
-
-It is a technical demonstration tool used for portfolio and educational purposes. It is not deployed in any regulated context.
-
----
-
-## Production extensions
-
-In a production system subject to EU AI Act obligations, additional controls would include:
-- Formal conformity assessment and CE marking (for high-risk systems)
-- Post-market monitoring and incident reporting
-- Human oversight mechanism with documented override procedures
-- Data governance documentation including data provenance and bias assessment
-- Technical documentation maintained throughout the system lifecycle
-- Registration in the EU AI Act database (for high-risk systems)
+- [Regulation (EU) 2024/1689 (AI Act)](https://eur-lex.europa.eu/eli/reg/2024/1689/oj): Articles 5, 6 and 50, and Annex III point 5
+- [Regulation (EU) 2026/1744](https://eur-lex.europa.eu/eli/reg/2026/1744/oj), which amends the AI Act
+- [Directive 2014/65/EU (MiFID II)](https://eur-lex.europa.eu/eli/dir/2014/65/oj): Articles 4(1)(4) and 25(2), and Annex I Section A
