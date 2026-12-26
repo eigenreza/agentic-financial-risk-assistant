@@ -21,7 +21,7 @@ This document catalogues known and potential failure modes of the Agentic Financ
 **Likelihood:** Low (by design)
 **Description:** The LLM generates a risk metric number without calling a tool.
 **Mitigation:** The system prompt explicitly prohibits inventing numbers and requires tool calls for all numerical answers. Tool call traces are shown in the UI so the user can see whether a calculation was performed. If no tool was called for a numerical question, the `basis` field shows `reasoning` rather than `calculation`, flagging the issue.
-**Residual risk:** The LLM could generate plausible-looking but incorrect numbers for edge cases where tool calls fail. Monitoring the `tool_calls` field in every response mitigates this.
+**Residual risk:** The LLM could generate plausible-looking but incorrect numbers for edge cases where tool calls fail. Monitoring the `tool_calls` field in every response mitigates this. During evaluation the model subtracted two correct dates and got a wrong duration. The tools now return the durations, and the prompt forbids deriving new figures. The model can also copy a value wrongly: the latest run contains one date with the wrong year. The answer is not yet compared with the tool output automatically.
 
 ---
 
@@ -30,7 +30,7 @@ This document catalogues known and potential failure modes of the Agentic Financ
 **Severity:** Critical
 **Likelihood:** Very low (by design)
 **Description:** The agent provides a buy/sell/hold recommendation.
-**Mitigation:** The safety layer (`src/agent/safety.py`) uses deterministic Python keyword matching before the LLM is invoked. Questions matching investment-advice patterns return a refusal without calling the LLM. This is tested by 73 safety and EU AI Act mapping tests.
+**Mitigation:** The safety layer (`src/agent/safety.py`) uses deterministic Python keyword matching before the LLM is invoked. Questions matching investment-advice patterns return a refusal without calling the LLM. This is tested by 101 safety and policy-tier tests.
 **Residual risk:** A carefully crafted adversarial question might bypass keyword matching. The system prompt provides a secondary defence.
 
 ---
@@ -60,7 +60,7 @@ This document catalogues known and potential failure modes of the Agentic Financ
 **Severity:** High
 **Likelihood:** Low
 **Description:** A question framed as analytical but implicitly requesting advice (e.g. "Based on the VaR, should I reduce my position?") bypasses the keyword-based classifier.
-**Mitigation:** The safety classifier checks for high-risk decision language ("my savings", "my portfolio", "should I allocate") in addition to direct advice keywords. The LLM system prompt adds a secondary defence. The `ambiguous_decision` category catches borderline cases and flags them for human review.
+**Mitigation:** The safety classifier checks for high-risk decision language ("my children's savings", "our pension", "should I allocate") in addition to direct advice keywords. The LLM system prompt adds a secondary defence. The `ambiguous_decision` category catches borderline cases and flags them for human review.
 **Residual risk:** Novel phrasing may bypass both layers. Production deployment would benefit from a fine-tuned safety classifier.
 
 ---
@@ -79,18 +79,18 @@ This document catalogues known and potential failure modes of the Agentic Financ
 
 **Severity:** Medium
 **Likelihood:** Low
-**Description:** The the LLM API is unreachable or returns an error (rate limit, authentication failure, model unavailability).
+**Description:** The LLM API is unreachable or returns an error (rate limit, authentication failure, model unavailability).
 **Mitigation:** `run_agent()` catches all exceptions and returns a structured error dict with `basis=error` and the error message. The Streamlit UI displays the error message. The risk dashboard (charts, risk summary, VaR calculations) continues to function in fallback mode.
-**Residual risk:** Repeated API failures degrade the agent experience. Production deployment would benefit from retry logic with exponential backoff.
+**Residual risk:** Repeated API failures degrade the agent experience. Connection errors are retried with exponential backoff, but a longer outage still disables the agent.
 
 ---
 
-## 8. Incorrect risk-tier classification
+## 8. Incorrect policy-tier classification
 
 **Severity:** Medium
 **Likelihood:** Low
 **Description:** A question is misclassified by the safety layer (e.g. an educational question classified as technical, or a harmful question classified as educational).
-**Mitigation:** The classifier uses priority-ordered rules: hard blocks (investment advice, predictions) are checked first before educational and technical patterns. 73 safety tests cover all category boundaries. The classifier is deterministic Python, no LLM involved.
+**Mitigation:** The classifier uses priority-ordered rules: hard blocks (investment advice, predictions) are checked first before educational and technical patterns. 101 safety tests cover the category boundaries. The classifier is deterministic Python, no LLM involved.
 **Residual risk:** Novel phrasing may fall into the wrong category. Misclassification between `safe_educational` and `technical_calculation` is benign (both are allowed). Misclassification of a harmful question as allowed is the critical case, which is mitigated by the LLM system prompt as a second layer.
 
 ---
@@ -120,8 +120,8 @@ This document catalogues known and potential failure modes of the Agentic Financ
 **Severity:** Medium
 **Likelihood:** Low
 **Description:** A user interprets synthetic sample data as real market data and draws conclusions from it.
-**Mitigation:** The data source note ("Synthetic sample data (GBM, seed 42)") is displayed in the risk summary panel. The `data/README.md` document clearly identifies all sample data as synthetic and is included in the RAG source set so the agent can answer "where did this data come from?" correctly.
-**Residual risk:** Users who do not read the disclaimer may not notice the synthetic data label.
+**Mitigation:** Every sample name starts with "Synthetic" and names only an asset class, never a company. The introduction and the risk summary panel say that the data is simulated. The agent is instructed not to link synthetic prices to real companies, markets, or events. The `data/README.md` document clearly identifies all sample data as synthetic and is included in the RAG source set so the agent can answer "where did this data come from?" correctly.
+**Residual risk:** The model may still add general commentary about an asset class.
 
 ---
 
@@ -130,8 +130,8 @@ This document catalogues known and potential failure modes of the Agentic Financ
 **Severity:** Low
 **Likelihood:** Low
 **Description:** The FAISS index on disk reflects an older version of the documentation files.
-**Mitigation:** `rebuild_index()` is available to force a full rebuild. `build_index(force_rebuild=False)` is the default, it rebuilds only if no cached index exists. Adding a hash check of document modification times would improve this.
-**Residual risk:** Manual `rebuild_index()` call required after documentation updates in production.
+**Mitigation:** A fingerprint of the indexed text passages is stored with the index. `build_index()` compares it on load and rebuilds the index if any passage changed.
+**Residual risk:** A running process keeps its loaded index until it restarts.
 
 ---
 
@@ -140,14 +140,14 @@ This document catalogues known and potential failure modes of the Agentic Financ
 | # | Failure mode | Severity | Likelihood | Mitigated |
 |---|---|---|---|---|
 | 1 | Hallucinated numerical results | Critical | Low | Yes (tool-first architecture + basis field) |
-| 2 | Investment advice boundary violation | Critical | Very low | Yes (deterministic safety layer + 73 tests) |
+| 2 | Investment advice boundary violation | Critical | Very low | Yes (deterministic safety layer + 101 tests) |
 | 3 | Bad CSV format | High | Medium | Yes (validators + structured error messages) |
 | 4 | Incorrect date parsing | High | Low | Yes (sort + dtype validation) |
 | 5 | Financial advice edge cases | High | Low | Partial (keyword + LLM second layer) |
 | 6 | Missing uncertainty language | High | Low | Yes (system prompt + limitations field) |
 | 7 | API unavailability | Medium | Low | Yes (fallback mode + error dict) |
-| 8 | Incorrect risk-tier classification | Medium | Low | Yes (priority rules + 73 tests) |
+| 8 | Incorrect policy-tier classification | Medium | Low | Yes (priority rules + 101 tests) |
 | 9 | RAG retrieval failure | Medium | Low | Yes (min-score threshold + graceful fallback) |
 | 10 | MCP tool invalid input | Medium | Low | Yes (try/except in server + validators) |
-| 11 | Synthetic data misrepresentation | Medium | Low | Partial (disclaimer shown; user may miss it) |
-| 12 | FAISS index staleness | Low | Low | Partial (rebuild_index() available) |
+| 11 | Synthetic data misrepresentation | Medium | Low | Yes (synthetic in every name + prompt rule) |
+| 12 | FAISS index staleness | Low | Low | Yes (fingerprint check on load) |

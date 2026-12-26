@@ -157,7 +157,6 @@ The cluster autoscaler adds or removes nodes in response to the HPA scaling pods
 | `Service` (ClusterIP) | Internal cluster service, no changes needed |
 | `Ingress` (nginx) | Azure Load Balancer + nginx Ingress controller |
 | `LLM_API_KEY` Secret | Azure Key Vault via Secrets Store CSI Driver (recommended) or plain Kubernetes Secret |
-| `emptyDir` FAISS volume | Azure Files PVC (persistent) or Azure Disk PVC for single-replica |
 | Image reference | ACR image path: `acrname.azurecr.io/financial-risk-assistant:1.0` |
 | Registry pull | AKS managed identity attached to ACR, no `imagePullSecrets` needed |
 

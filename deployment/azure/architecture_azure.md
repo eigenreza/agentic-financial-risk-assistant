@@ -1,6 +1,6 @@
 # Azure Architecture
 
-This document describes the Azure deployment architecture for the Agentic Financial Risk Assistant, including how the MCP-style tool/data access layer could connect to enterprise Azure services in a production extension.
+This document describes the Azure deployment architecture for the Agentic Financial Risk Assistant, including how the MCP server could connect to enterprise Azure services in a production extension.
 
 ---
 
@@ -18,8 +18,8 @@ Container App: financial-risk-assistant
     │
     ├── LangChain Agent
     │       │
-    │       ├── MCP Tool/Data Access Layer (src/mcp/)
-    │       │       └── Risk tools (src/risk/)
+    │       ├── LangChain tools (src/agent/tools.py)
+    │       │       └── Risk engine (src/risk/)
     │       │
     │       ├── RAG Retriever (FAISS, sentence-transformers)
     │       │       └── Methodology docs (docs/)
@@ -28,17 +28,20 @@ Container App: financial-risk-assistant
     │
     └── the LLM API (external, the language model)
             │
-            └── Called via HTTPS; API key from Azure Key Vault
+            └── Called via HTTPS; API key from a Container Apps secret
 ```
+
+The MCP server (`src/mcp/`) uses the same risk engine and runs as a separate process for MCP clients. It is not part of the current deployment.
 
 ### Azure services used
 
 | Service | Role |
 |---|---|
 | Azure Container Apps | Serverless container hosting; built-in HTTPS; scale-to-zero |
-| Azure Container Registry (ACR) | Private container image registry |
-| Azure Key Vault | Secure storage for `LLM_API_KEY` |
+| Container Apps secret | Storage for the LLM API key |
 | Azure Log Analytics | Container logs and diagnostics (auto-provisioned) |
+
+The image is pulled from a public Docker Hub repository, so no Azure Container Registry is needed. `deploy_container_apps.md` also describes a setup with a private registry and Key Vault.
 
 ---
 
@@ -91,11 +94,11 @@ Azure Kubernetes Service (AKS)
 
 ### MCP as a service boundary
 
-In production, the MCP server (`src/mcp/server.py`) would be deployed as a separate container alongside the Streamlit app in the same AKS namespace. The agent connects to it over a private cluster-internal endpoint. This means:
+In production, the MCP server (`src/mcp/server.py`) would be deployed as a separate container alongside the Streamlit app in the same AKS namespace. The agent would connect to it as an MCP client over a private cluster-internal endpoint, instead of using its in-process tools. This means:
 
 - Risk tools can be updated and redeployed without touching the agent container
 - Multiple agents (e.g. a summary agent, a compliance agent, a risk agent) share one tool server
-- The MCP layer enforces authentication, agents present a service account token, not raw credentials
+- The MCP layer can enforce authentication: agents present a service account token, not raw credentials
 
 ### Azure OpenAI instead of the LLM provider
 

@@ -83,22 +83,6 @@ spec:
             periodSeconds: 10
             failureThreshold: 3
 
-          # ── Volume mounts ──────────────────────────────────────────────
-          volumeMounts:
-            - name: faiss-index
-              mountPath: /app/data/processed
-              readOnly: false
-
-      # ── Volumes ──────────────────────────────────────────────────────────
-      volumes:
-        - name: faiss-index
-          emptyDir: {}
-          # Production: replace emptyDir with a PersistentVolumeClaim so the
-          # FAISS index survives pod restarts without being rebuilt each time.
-          # Example:
-          #   persistentVolumeClaim:
-          #     claimName: faiss-index-pvc
-
       # ── Topology spread (optional multi-zone HA) ─────────────────────────
       topologySpreadConstraints:
         - maxSkew: 1

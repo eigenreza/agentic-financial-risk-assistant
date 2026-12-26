@@ -11,7 +11,7 @@ This directory contains Kubernetes manifests for deploying the Agentic Financial
 | `deployment.yaml` | `Deployment` | 2-replica app deployment with resource limits, health probes, rolling update strategy, and security context |
 | `service.yaml` | `Service` | `ClusterIP` service mapping port 80 → container port 8501 |
 | `ingress.yaml` | `Ingress` | nginx Ingress with WebSocket support (required for Streamlit), HTTPS redirect, optional TLS via cert-manager |
-| `hpa.yaml` | `HorizontalPodAutoscaler` | Auto-scales 2–8 replicas based on CPU (70%) and memory (80%) |
+| `hpa.yaml` | `HorizontalPodAutoscaler` | Auto-scales 2 to 8 replicas based on CPU (70%) and memory (80%) |
 
 ---
 
@@ -131,7 +131,6 @@ See `deployment/azure/aks_extension_note.md` for step-by-step AKS deployment ins
 
 ## Production extensions
 
-- **PersistentVolumeClaim for FAISS index**, replace `emptyDir` in `deployment.yaml` with a PVC backed by Azure Files or Azure Disk so the index survives pod restarts without rebuilding
 - **NetworkPolicy**, restrict pod-to-pod traffic to only what is needed
 - **PodDisruptionBudget**, ensure at least 1 pod stays available during node maintenance
 - **Resource quotas**, apply namespace-level quotas to prevent resource starvation

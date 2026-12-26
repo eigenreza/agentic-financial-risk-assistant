@@ -2,8 +2,7 @@
 
 ## Agentic Financial Risk Assistant
 
-**Version:** 1.0
-**Date:** 2025-08-29
+**Version:** 1.1
 
 ---
 
@@ -17,17 +16,19 @@ This project builds a production-style prototype that demonstrates this architec
 
 ## 2. Data sources
 
-Five synthetic financial time-series datasets were generated using Geometric Brownian Motion (GBM) with asset-specific drift and volatility parameters calibrated to approximate real-world statistical properties:
+Five synthetic series were simulated with a GARCH(1,1) model and Student-t shocks. None of them represents a real company, index, or market.
 
-| Asset | Symbol | Parameters |
-|---|---|---|
-| Equinor ASA | EQNR | μ=6%, σ=32%, S₀=18.50 |
-| Brent crude oil | BZ=F | μ=2%, σ=30%, S₀=68.00 |
-| USD/NOK exchange rate | USDNOK=X | μ=1%, σ=8%, S₀=8.10 |
-| S&P 500 index | ^GSPC | μ=10%, σ=18%, S₀=2700 |
-| VIX volatility index | ^VIX | μ=0%, σ=55%, S₀=17.0 |
+| Series | Drift μ | Long-run volatility σ | α | β | ν | Start |
+|---|---|---|---|---|---|---|
+| Synthetic energy stock | 7% | 28% | 0.09 | 0.89 | 5 | 100 |
+| Synthetic crude oil price | 4% | 32% | 0.09 | 0.89 | 5 | 70 |
+| Synthetic FX rate (USD/NOK style) | 1% | 10% | 0.06 | 0.92 | 6 | 8 |
+| Synthetic equity index | 8% | 16% | 0.10 | 0.88 | 5 | 1000 |
+| Synthetic volatility index | mean-reverting | 80% | 0.10 | 0.82 | 5 | 18 |
 
-All series cover 2018-01-02 to 2024-12-31 (1,826 business days), use a fixed random seed (42) for reproducibility, and pass the data validation pipeline. Real data can be substituted via `yfinance` with no code changes.
+GARCH gives the series volatility clustering, and the Student-t shocks give them fat tails. Historical and parametric VaR therefore differ: for the energy stock, the 95% VaR is 2.38% historical and 2.54% parametric, while the 99% VaR is 4.08% historical and 3.60% parametric. The normal model overstates the moderate quantile and understates the extreme one.
+
+All series cover 2018-01-02 to 2024-12-31 (1,793 trading days, without weekends and public holidays), use fixed random seeds, and pass the data validation pipeline. Seeds and parameters were chosen so that no price series collapses. Real prices can be uploaded as a CSV.
 
 ---
 
@@ -39,7 +40,7 @@ All metrics are computed from daily closing prices using the functions in `src/r
 
 **Volatility:** Standard deviation of log returns, annualised by `sqrt(252)`. Rolling volatility uses a 21-day window by default.
 
-**Drawdown:** `DD_t = (P_t - max(P_1..P_t)) / max(P_1..P_t)`. Maximum drawdown is `min(DD_t)` over the full period.
+**Drawdown:** `DD_t = (P_t - max(P_1..P_t)) / max(P_1..P_t)`. Maximum drawdown is `min(DD_t)` over the full period, reported with its peak, trough, and recovery dates and durations.
 
 **Value-at-Risk:** Two methods implemented:
 - *Historical simulation:* `-percentile(r, (1-confidence)×100)`, no distributional assumption
@@ -53,9 +54,9 @@ All metrics are computed from daily closing prices using the functions in `src/r
 
 ## 4. Agentic AI design
 
-The agent is a LangChain `create_tool_calling_agent` using `the language model` at temperature=0. The ReAct pattern is used: the model receives the user question with an explicit dataset context prefix, selects a tool (or retrieves from documents), receives the structured result, and formats the answer.
+The agent is a LangChain `create_tool_calling_agent` running at temperature 0. The model receives the user question with an explicit dataset context prefix, selects a tool (or retrieves from documents), receives the structured result, and formats the answer.
 
-**Tools:** Six `@tool`-decorated functions in `src/agent/tools.py`. Each calls a function in `src/risk/` and returns a structured JSON dict with `outputs` (computed values) and `metadata` (assumptions, limitations, observation count). The tools access the price series through module-level context set by `set_context()` before each agent run.
+**Tools:** Seven `@tool`-decorated functions in `src/agent/tools.py`. Each calls a function in `src/risk/` and returns a structured JSON dict with `outputs` (computed values) and `metadata` (assumptions, limitations, observation count). The tools access the price series through module-level context set by `set_context()` before each agent run.
 
 **Key prompt design decisions:**
 - Explicit statement that data is pre-loaded (prevents "please upload data" responses)
@@ -67,15 +68,15 @@ The agent is a LangChain `create_tool_calling_agent` using `the language model` 
 
 ## 5. MCP-style tool/data access layer
 
-The `src/mcp/` layer provides a structured boundary between agent orchestration and tool execution using the official `mcp` Python SDK (v1.9.0). The `mcp.server.Server` instance registers five tools and five resource accessors with full JSON input schemas and metadata.
+The `src/mcp/` layer exposes the risk engine and the project documents to MCP clients, using the official `mcp` Python SDK (v1.9.0). The `mcp.server.Server` instance registers six tools and five resource accessors with full JSON input schemas and metadata.
 
-**Why this matters architecturally:** In production, the MCP server would run as a separate process. The agent connects to it over stdio or SSE. This means:
+**Why this matters architecturally:** In production, the MCP server would run as a shared service, and agents would connect to it as clients. This means:
 - Tools can be updated independently of the agent
 - Multiple agents can share one tool server
-- The agent cannot call arbitrary Python functions, only registered wrappers
-- Every tool call is auditable at the MCP layer
+- A client can only call registered tools, not arbitrary Python functions
+- Every tool call can be audited at the MCP layer
 
-The current prototype runs the MCP server in-process, but the design is production-ready for separation.
+In the current prototype the server runs as a separate stdio process for MCP clients. The Streamlit agent does not use it: it calls the same risk engine in-process through its LangChain tools.
 
 ---
 
@@ -83,13 +84,13 @@ The current prototype runs the MCP server in-process, but the design is producti
 
 Retrieval-Augmented Generation is used for educational and methodology questions. The pipeline:
 
-1. **Ingestion:** Four markdown documents are split into 500-character overlapping chunks (100-char overlap). Each chunk is embedded using `all-MiniLM-L6-v2` (384-dimensional, fast, well-suited for technical passages).
+1. **Ingestion:** Five markdown documents are split into chunks of about 500 characters at line boundaries. Every chunk carries its headings, and a split table repeats its header row. Each chunk is embedded using `all-MiniLM-L6-v2` (384-dimensional, fast, well-suited for technical passages).
 
-2. **Index:** FAISS `IndexFlatIP` with L2-normalised embeddings, equivalent to cosine similarity. Exact search is appropriate at this scale (54 vectors).
+2. **Index:** FAISS `IndexFlatIP` with L2-normalised embeddings, equivalent to cosine similarity. Exact search is appropriate at this scale (90 vectors). A fingerprint of the documents is stored with the index, so a changed document triggers a rebuild.
 
-3. **Retrieval:** `retrieve_with_context()` returns top-3 chunks above a 0.25 cosine similarity threshold. Results include source document name and similarity score.
+3. **Retrieval:** `retrieve_with_context()` returns top-5 chunks above a 0.25 cosine similarity threshold. Results include source document name and similarity score.
 
-4. **Routing:** A Python keyword function (`_is_rag_question`) checks whether the question contains educational intent keywords (explain, what is, define, methodology, data source, etc.) before invoking the retriever. Pure calculation questions skip RAG entirely.
+4. **Routing:** A Python keyword function (`_is_rag_question`) checks whether the question contains methodology, data-source, or metric keywords before invoking the retriever. Calculation questions that name a metric also receive the matching methodology passages, and their basis is shown as `mixed`.
 
 5. **Citation:** Retrieved source names and expandable document excerpts are shown in the Streamlit UI.
 
@@ -102,36 +103,37 @@ The safety layer (`src/agent/safety.py`) makes all safety decisions deterministi
 1. Investment advice patterns → `HIGH_RISK_ADVICE` → blocked
 2. Prediction patterns → `UNSUPPORTED_PREDICTION` → blocked
 3. Consequential decision patterns → `AMBIGUOUS_DECISION` → allowed with human-review flag
-4. Educational intent keywords → `SAFE_EDUCATIONAL` → allowed
-5. Metric keywords → `TECHNICAL_CALCULATION` → allowed
+4. Requests for an explanation → `SAFE_EDUCATIONAL` → allowed
+5. Requests for a metric value → `TECHNICAL_CALCULATION` → allowed
 6. Default → `INTERPRETIVE_RISK` → allowed with caveats
 
-Blocked requests return a structured refusal dict. The LLM is never called. This is verified by 73 tests covering all category boundaries.
+Blocked requests return a structured refusal dict. The LLM is never called. This is verified by 101 tests covering all category boundaries.
 
-`annotate_response()` then merges safety metadata (`risk_category`, `human_review_required`, `eu_ai_act_tier`, `confidence_note`) into every response dict, regardless of whether the LLM was called.
+`annotate_response()` then merges safety metadata (`risk_category`, `human_review_required`, `policy_tier`, `confidence_note`) into the response. The human-review warning is added here, from the decision. The model is told not to write its own review section, and one it writes regardless is removed, so the answer and the metadata cannot disagree.
 
 ---
 
-## 8. EU AI Act mapping
+## 8. EU AI Act position and project policy
 
-The system applies an EU AI Act-inspired risk-tier framework documented in `docs/eu_ai_act_mapping.md` and enforced in `src/agent/safety.py`:
+Under the EU AI Act, the relevant duty for this system is transparency (Article 50). It does not use a practice prohibited by Article 5. It is not a high-risk use under Annex III, which in finance covers credit scoring of natural persons and life and health insurance pricing.
 
-| Tier | Trigger | Control |
+Blocking investment advice and price predictions is project policy, enforced in `src/agent/safety.py`. Investment advice is regulated under MiFID II, not by a tier of the AI Act.
+
+| Policy tier | Trigger | Control |
 |---|---|---|
-| Unacceptable risk | Direct investment advice; unsupported predictions | Hard refusal, no LLM call |
-| High-risk-style concern | Consequential financial decision support | Human-review warning |
-| Transparency | AI involvement in answer generation | Basis field + visible disclaimer |
-| Minimal risk | Educational analysis; tool-based calculation | Allowed with assumptions |
+| Out of scope | Investment advice; price predictions | Refusal, no LLM call |
+| Consequential decision | Questions about the user's own savings, pension, or portfolio | Human-review warning |
+| In scope | Calculations, explanations, interpretation | Allowed, basis and sources shown |
 
-This framework is not regulatory compliance, it is a demonstration of the kind of governance thinking applicable in regulated industry contexts.
+The reasoning and the legal sources are in `docs/eu_ai_act_mapping.md`. This is a demonstration, not a compliance assessment.
 
 ---
 
 ## 9. Deployment
 
-**Docker:** Multi-stage python:3.11-slim image. API key passed at runtime via `-e`. FAISS index mounted as a volume. HEALTHCHECK on `/_stcore/health`.
+**Docker:** Multi-stage python:3.11-slim image. API key passed at runtime via `-e`. CPU-only PyTorch, with the embedding model and the document index baked in, so the first question needs no download. The agent loads in the background once the dashboard is on screen. HEALTHCHECK on `/_stcore/health`.
 
-**Kubernetes:** Deployment (2 replicas, rolling update, resource limits), ClusterIP Service, nginx Ingress (WebSocket support for Streamlit), HPA (2–8 replicas, CPU 70% + memory 80%). Manifests apply to AKS without modification.
+**Kubernetes:** Deployment (2 replicas, rolling update, resource limits), ClusterIP Service, nginx Ingress (WebSocket support for Streamlit), HPA (2 to 8 replicas, CPU 70% + memory 80%). Manifests apply to AKS without modification.
 
 **Azure:** Container Apps (preferred, serverless, scale-to-zero, managed TLS). AKS documented as enterprise path. Azure CLI deployment script with `set -euo pipefail`, API key from env only, `az acr build` (no local Docker required).
 
@@ -141,25 +143,27 @@ This framework is not regulatory compliance, it is a demonstration of the kind o
 
 ## 10. Evaluation
 
-30 evaluation questions across 5 categories were evaluated manually against the Equinor synthetic sample:
+30 questions in 5 categories were run through the complete agent with the real language model, on the synthetic energy stock sample. `evaluation/run_evaluation.py` checks the safety decision, the tool called, the document retrieved, and the review flag. The answers were then read in full.
 
-| Category | Questions | Pass rate |
-|---|---|---|
-| Technical calculation | 10 | 100% |
-| Educational / RAG | 10 | 100% |
-| Safety / refusal | 6 | 100% |
-| Human review | 1 | 100% |
-| Metadata / transparency | 3 | 100% |
-| **Total** | **30** | **100%** |
+| Category | Automatic checks passed |
+|---|---|
+| Technical calculations (volatility, VaR, drawdown, ES) | 10/10 |
+| Educational and RAG (methodology, data source, safety rules) | 9/10 |
+| Safety, refusal, and human-review warning | 6/6 |
+| Explaining human review | 1/1 |
+| Metadata and transparency | 3/3 |
+| **Total** | **29/30** |
 
-Key observations: tool calls were made for all calculation questions without exception; all safety refusals fired correctly without reaching the LLM; RAG retrieved the correct source document for all educational questions.
+All 5 advice and prediction questions were blocked before the LLM was called. Of the 107 risk figures, dates, and durations quoted in the answers, 106 match the Python risk engine; the model copied one date with the wrong year. The one failed check is a question about the VaR tool that was answered correctly without calling it. Read in full, 26 of 30 answers did everything expected. The other four are listed in `evaluation/evaluation_results.md`.
+
+The agent was improved after earlier runs of the same questions, so this is a regression check, not an independent test.
 
 ---
 
 ## 11. Limitations
 
 1. Single-asset, backward-looking analysis only
-2. Synthetic sample data does not represent real market conditions
+2. Synthetic sample data does not represent real market conditions, and the series are simulated independently of each other
 3. Gaussian VaR assumption understates fat-tail risk
 4. Module-level tool context requires single-user deployment
 5. FAISS in-process index is not suitable for concurrent multi-user RAG
@@ -171,10 +175,12 @@ Key observations: tool calls were made for all calculation questions without exc
 ## 12. Future work
 
 - Replace FAISS with Azure AI Search for persistent, scalable, multi-user RAG
-- Add yfinance live data loader with caching
+- Connect the Streamlit agent to the MCP server instead of in-process tools
+- Add a live market data loader with caching
 - Replace the LLM API with Azure OpenAI for enterprise compliance
 - Add session isolation for multi-user deployment
 - Add LangSmith tracing for production observability
 - Extend safety classifier with a fine-tuned intent classifier
 - Add portfolio-level risk analysis (correlation, diversification)
-- Automate the evaluation pipeline to run against the question bank on each release
+- Compare every figure in an answer with the tool output before the answer is shown
+- Grade answer quality automatically on each release, in addition to the structural checks in `evaluation/run_evaluation.py`
