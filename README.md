@@ -9,7 +9,7 @@ A production-style agentic AI prototype for financial risk and uncertainty analy
 
 ## Demo
 
-Six things to try in the [live app](https://financial-risk-assistant.salmonsmoke-c7ee3b6a.westeurope.azurecontainerapps.io/):
+Six things to try in the [live app](https://financial-risk-assistant.salmonsmoke-c7ee3b6a.westeurope.azurecontainerapps.io/). The app sleeps when idle, so the first visit can take about 40 seconds to load.
 
 ### 1. Risk dashboard
 The app opens with the synthetic energy stock sample and shows the full risk summary and all 5 charts (price series, daily returns, rolling volatility, drawdown, VaR).
