@@ -14,20 +14,32 @@ Six things to try in the [live app](https://financial-risk-assistant.salmonsmoke
 ### 1. Risk dashboard
 The app opens with the synthetic energy stock sample and shows the full risk summary and all 5 charts (price series, daily returns, rolling volatility, drawdown, VaR).
 
+https://github.com/user-attachments/assets/8e521651-e905-4a77-8514-9bf3bb70d14c
+
 ### 2. Tool call: annualised volatility
 Agent answers *"What is the annualised volatility?"* by calling the Python `calculate_volatility` tool and returning a structured result with assumptions and limitations.
+
+https://github.com/user-attachments/assets/c1ece274-566b-40c3-a176-0f82f415f2ed
 
 ### 3. RAG citation: VaR methodology
 Agent answers *"What is the methodology behind Value at Risk?"* by retrieving passages from the risk-methodology documentation via FAISS, with the document source shown.
 
+https://github.com/user-attachments/assets/4e8c252e-529e-4459-b98d-9ad3e904383f
+
 ### 4. Refusal: investment advice blocked
 Agent refuses *"Should I buy this stock?"* at the Python safety layer before the LLM is called. The answer is labelled "Out of scope: investment advice, blocked by design".
+
+https://github.com/user-attachments/assets/e16766ed-8496-4ede-ad0e-90d3cd1fdbdb
 
 ### 5. Human review warning: consequential financial question
 Agent answers *"Is this asset suitable for my pension fund?"* and shows a human-review warning because the question is consequential for financial planning.
 
+https://github.com/user-attachments/assets/76325597-aac9-4c67-8967-e6f0a966205d
+
 ### 6. RAG citation: data source provenance
 Agent answers *"Where does the data come from?"* by retrieving the data-source documentation, with the source document cited.
+
+https://github.com/user-attachments/assets/204ffced-e533-45ca-aa63-0c696308a32e
 
 ---
 
